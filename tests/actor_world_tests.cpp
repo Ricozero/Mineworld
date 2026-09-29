@@ -53,7 +53,7 @@ TEST(ActorWorldTest, InvalidNamesPreserveExistingNamesAndDoNotCreateEntities) {
     EXPECT_TRUE(world.setName(actor, ""));
     EXPECT_FALSE(world.registry().all_of<NameComponent>(actor));
     EXPECT_EQ(world.createRobot(2, name + "a", {}), entt::entity(entt::null));
-    EXPECT_EQ(world.createLocalPlayer(2, name + "a", 7, {}, PlayerMode::Survival), entt::entity(entt::null));
+    EXPECT_EQ(world.createPlayer(2, name + "a", 7, {}, PlayerMode::Survival), entt::entity(entt::null));
     EXPECT_EQ(world.getEntity(2), entt::entity(entt::null));
 }
 

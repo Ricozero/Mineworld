@@ -241,7 +241,7 @@ void GameClient::handleServerHello(const NetServerHello& hello) {
     localSessionId_ = hello.sessionId;
     chunkManager_.setCoreChunks(hello.coreChunks);
 
-    entt::entity entity = actorWorld_.createLocalPlayer(hello.actorId, hello.actorName, hello.sessionId, hello.position, hello.playerMode);
+    entt::entity entity = actorWorld_.createPlayer(hello.actorId, hello.actorName, hello.sessionId, hello.position, hello.playerMode);
     auto& registry = actorWorld_.registry();
     if (!registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) {
         logging::error("Failed to create player {} '{}' for session {}", hello.actorId, hello.actorName, hello.sessionId);
@@ -414,7 +414,7 @@ void GameClient::replayEntitySnapshots() {
                     entity = actorWorld_.createActor(actor.id, actor.position);
                     break;
                 case EntityType::Player:
-                    entity = actorWorld_.createRemotePlayer(actor.id, actor.name, actor.position, actor.playerMode);
+                    entity = actorWorld_.createPlayer(actor.id, actor.name, std::nullopt, actor.position, actor.playerMode);
                     break;
                 case EntityType::Robot:
                     entity = actorWorld_.createRobot(actor.id, actor.name, actor.position);

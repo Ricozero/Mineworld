@@ -8,6 +8,7 @@
 
 #include "actor_world.h"
 #include "config.h"
+#include "game_server.h"
 #include "net_interface.h"
 #include "net_protocol.h"
 #include "system.h"
@@ -37,7 +38,6 @@ protected:
         config.entityViewRadius = 64.0f;
         config.chunkViewRadiusHorizontal = 1;
         config.chunkViewRadiusVertical = 1;
-        config.spawnPosition = {0.0f, 128.0f, 0.0f};
     }
 
 private:
@@ -93,6 +93,11 @@ public:
     ActorWorld* world = nullptr;
     VoxelWorld* terrain = nullptr;
 };
+
+inline void loadSpawnChunks(GameServer& server) {
+    for (int tick = 0; tick < 100 && !server.isSpawnReady(); ++tick) server.update(0.0f);
+    ASSERT_TRUE(server.isSpawnReady()) << "spawn column did not finish loading";
+}
 
 inline testing::AssertionResult latestActorSnapshot(const FakeServer& wire, uint32_t sessionId, NetEntitySnapshot& snapshot) {
     for (auto it = wire.sent.rbegin(); it != wire.sent.rend(); ++it) {

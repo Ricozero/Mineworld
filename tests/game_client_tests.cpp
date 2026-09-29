@@ -195,17 +195,23 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
     auto system = std::make_unique<ActorWorldProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
     wire->connect(1);
     server.update(0.1f);
     NetServerHello hello;
     for (const auto& packet : wire->sent) deserializeServerHello(packet.payload, hello);
     ASSERT_NE(hello.actorId, 0u);
     ASSERT_NE(probe->world, nullptr);
-    const glm::vec3 origin = config.spawnPosition;
+    const glm::vec3 origin = hello.position;
     probe->world->createActor(100, origin + glm::vec3(40.0f, 0.0f, 0.0f));
     probe->world->createActor(101, origin + glm::vec3(-40.0f, 0.0f, 0.0f));
     probe->world->createActor(102, origin + glm::vec3(0.0f, 40.0f, 0.0f));
-    const auto coreActor = probe->world->createActor(103, origin + glm::vec3(31.0f, 31.0f, 31.0f));
+    const glm::vec3 chunkMin = glm::vec3(ChunkLayout::worldToChunk(origin) * ChunkLayout::kSize);
+    glm::vec3 farCoreCorner;
+    for (int axis = 0; axis < 3; ++axis) {
+        farCoreCorner[axis] = chunkMin[axis] + (origin[axis] - chunkMin[axis] >= 8.0f ? -15.5f : 31.5f);
+    }
+    const auto coreActor = probe->world->createActor(103, farCoreCorner);
     probe->world->createActor(104, origin + glm::vec3(31.0f, 0.0f, 0.0f));
     const auto corePos = ChunkLayout::worldToChunk(probe->world->registry().get<TransformComponent>(coreActor).position);
     ASSERT_NE(std::find(hello.coreChunks.begin(), hello.coreChunks.end(), corePos), hello.coreChunks.end());
@@ -243,7 +249,7 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
     wire->receive(1, serializeClientReady());
     NetClientInput input;
     input.sequence = 1;
-    input.position = origin + glm::vec3(0.5f, 0.0f, 0.0f);
+    input.position = origin + glm::vec3(0.25f, 0.0f, 0.0f);
     input.playerMode = PlayerMode::Spectator;
     ASSERT_EQ(ChunkLayout::worldToChunk(input.position), ChunkLayout::worldToChunk(origin));
     wire->receive(1, serializeClientInput(input));

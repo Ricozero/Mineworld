@@ -29,6 +29,20 @@ constexpr double kMaxChunkGenerationTimePerTick = 25.0;
 constexpr int kRobotChunkViewRadius = 1;
 constexpr int kCoreChunkRadius = 1;
 constexpr auto kChunkUnloadDelay = std::chrono::seconds(3);
+constexpr glm::ivec2 kSpawnChunkPosition{0, 0};
+constexpr float kSpawnYaw = -90.0f;
+constexpr float kSpawnPitch = -12.0f;
+
+std::vector<glm::ivec3> makeSpawnChunks() {
+    std::vector<glm::ivec3> chunks;
+    const int minY = ChunkLayout::blockToChunk(ChunkLayout::kWorldMin).y;
+    const int maxY = ChunkLayout::blockToChunk(ChunkLayout::kWorldMax).y;
+    chunks.reserve(maxY - minY);
+    for (int y = minY; y < maxY; ++y) {
+        chunks.emplace_back(kSpawnChunkPosition.x, y, kSpawnChunkPosition.y);
+    }
+    return chunks;
+}
 
 bool chunkLess(glm::ivec3 a, glm::ivec3 b) {
     return std::tie(a.x, a.z, a.y) < std::tie(b.x, b.z, b.y);
@@ -91,14 +105,48 @@ void forEachChunkInRing(glm::ivec3 center, int horizontalRadius, int verticalRad
 
 GameServer::GameServer() : GameServer(nullptr) {}
 
-GameServer::GameServer(std::unique_ptr<INetServer> netServer) : chunkManager_(kChunkUnloadDelay), netServer_(std::move(netServer)) {
+GameServer::GameServer(std::unique_ptr<INetServer> netServer) : chunkManager_(kChunkUnloadDelay, makeSpawnChunks()), netServer_(std::move(netServer)) {
     if (!netServer_) {
         netServer_ = std::make_unique<KcpServer>(ioContext_, AppConfig::instance().port);
     }
-    registerSystem(std::make_unique<PhysicsSystem>());
+    registerSystem(std::make_unique<PhysicsSystem>(randomEngine_));
 }
 
 GameServer::~GameServer() = default;
+
+bool GameServer::isSpawnReady() const {
+    const auto chunks = chunkManager_.spawnChunks();
+    return std::all_of(chunks.begin(), chunks.end(), [&](glm::ivec3 pos) { return voxelWorld_.findChunk(pos) != nullptr; });
+}
+
+bool GameServer::addPermanentChunk(glm::ivec3 chunkPos) {
+    return chunkManager_.addPermanentChunk(chunkPos);
+}
+
+bool GameServer::removePermanentChunk(glm::ivec3 chunkPos) {
+    return chunkManager_.removePermanentChunk(chunkPos, ServerChunkManager::Clock::now());
+}
+
+glm::vec3 GameServer::chooseSpawnPosition() {
+    assert(isSpawnReady());
+    std::uniform_int_distribution<int> distribution(0, ChunkLayout::kSize - 1);
+    const int x = distribution(randomEngine_);
+    const int z = distribution(randomEngine_);
+    glm::vec3 position(kSpawnChunkPosition.x * ChunkLayout::kSize + x + 0.5f, 0.0f,
+                       kSpawnChunkPosition.y * ChunkLayout::kSize + z + 0.5f);
+    const auto chunks = chunkManager_.spawnChunks();
+    for (auto it = chunks.rbegin(); it != chunks.rend(); ++it) {
+        const Chunk* chunk = voxelWorld_.findChunk(*it);
+        if (chunk->isEmpty()) continue;
+        for (int y = ChunkLayout::kSize - 1; y >= 0; --y) {
+            if (chunk->getBlock({x, y, z}).type != BlockType::Air) {
+                position.y = static_cast<float>(it->y * ChunkLayout::kSize + y + 1);
+                return position;
+            }
+        }
+    }
+    return position;
+}
 
 void GameServer::registerSystem(std::unique_ptr<System> system) {
     systems_.push_back(std::move(system));
@@ -575,6 +623,7 @@ bool GameServer::onSessionPacket(uint32_t sessionId, const std::vector<uint8_t>&
 }
 
 bool GameServer::onClientHello(uint32_t sessionId) {
+    if (!isSpawnReady()) return false;
     auto& session = getOrCreateSession(sessionId);
     if (session.helloReceived) {
         logging::warn("Duplicate ClientHello from session {}", sessionId);
@@ -582,13 +631,13 @@ bool GameServer::onClientHello(uint32_t sessionId) {
     }
     session.helloReceived = true;
 
-    glm::vec3 spawnPos = AppConfig::instance().spawnPosition;
-    float spawnYaw = AppConfig::instance().spawnYaw;
-    float spawnPitch = AppConfig::instance().spawnPitch;
+    const glm::vec3 spawnPos = chooseSpawnPosition();
+    const float spawnYaw = kSpawnYaw;
+    const float spawnPitch = kSpawnPitch;
 
     const ActorId actorId = actorManager_.allocateId();
     std::string actorName = "Player" + std::to_string(actorId);
-    const entt::entity entity = actorWorld_.createLocalPlayer(actorId, actorName, sessionId, spawnPos, PlayerMode::Survival);
+    const entt::entity entity = actorWorld_.createPlayer(actorId, actorName, sessionId, spawnPos, PlayerMode::Survival);
     session.actor = entity;
 
     auto& registry = actorWorld_.registry();

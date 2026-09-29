@@ -9,6 +9,7 @@
 #include <limits>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <unordered_map>
 #include <vector>
@@ -30,6 +31,9 @@ public:
     void registerSystem(std::unique_ptr<System> system);
     void update(float deltaTime);
     CommandResponse executeConsoleCommand(std::string_view text);
+    bool isSpawnReady() const;
+    bool addPermanentChunk(glm::ivec3 chunkPos);
+    bool removePermanentChunk(glm::ivec3 chunkPos);
 
 private:
     enum class ChunkOperation {
@@ -88,12 +92,14 @@ private:
     void onSessionDisconnect(uint32_t sessionId);
     bool onSessionPacket(uint32_t sessionId, const std::vector<uint8_t>& packet);
     bool onClientHello(uint32_t sessionId);
+    glm::vec3 chooseSpawnPosition();
     void onClientReady(uint32_t sessionId);
     void onClientInput(uint32_t sessionId, const NetClientInput& input);
     CommandResponse onCommandRequest(std::optional<uint32_t> sessionId, const CommandRequest& command);
     bool onChatRequest(uint32_t sessionId, const std::string& text);
 
     ServerChunkManager chunkManager_;
+    std::mt19937 randomEngine_{std::random_device{}()};
     VoxelWorld voxelWorld_;
     ActorWorld actorWorld_;
     ServerActorManager actorManager_{actorWorld_};

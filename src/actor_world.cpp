@@ -24,15 +24,7 @@ entt::entity ActorWorld::createActor(ActorId id, glm::vec3 position) {
     return entity;
 }
 
-entt::entity ActorWorld::createLocalPlayer(ActorId id, std::string_view name, uint32_t sessionId, glm::vec3 position, PlayerMode mode) {
-    return createPlayerEntity(id, name, sessionId, position, mode);
-}
-
-entt::entity ActorWorld::createRemotePlayer(ActorId id, std::string_view name, glm::vec3 position, PlayerMode mode) {
-    return createPlayerEntity(id, name, std::nullopt, position, mode);
-}
-
-entt::entity ActorWorld::createPlayerEntity(ActorId id, std::string_view name, std::optional<uint32_t> sessionId, glm::vec3 position, PlayerMode mode) {
+entt::entity ActorWorld::createPlayer(ActorId id, std::string_view name, std::optional<uint32_t> sessionId, glm::vec3 position, PlayerMode mode) {
     if (!isValidName(name)) return entt::null;
     const auto entity = createActor(id, position);
     if (entity == entt::null) {

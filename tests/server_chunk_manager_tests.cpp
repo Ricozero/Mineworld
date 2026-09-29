@@ -281,13 +281,130 @@ std::vector<ChunkKey> sortedKeys(const std::vector<glm::ivec3>& positions) {
     return keys;
 }
 
+void loadChunk(SCM& manager, glm::ivec3 pos) {
+    const auto generation = manager.beginGeneration(pos);
+    ASSERT_TRUE(generation);
+    ASSERT_TRUE(manager.finishGeneration(pos, *generation));
+    ASSERT_TRUE(manager.commitLoaded(pos, *generation));
+}
+
+TEST(ServerChunkManagerTest, PersistentPriorityPrecedesCorePlayerAndRobotWithOrWithoutFoci) {
+    const glm::ivec3 spawn{100, 0, 0}, permanent{90, 0, 0}, core{80, 0, 0}, player{70, 0, 0}, robot{0, 0, 0};
+    SCM manager(std::chrono::seconds(3), {spawn});
+    EXPECT_TRUE(manager.addPermanentChunk(permanent));
+    manager.addRequester(core, SCM::PriorityClass::LoadingCore);
+    manager.addRequester(player, SCM::PriorityClass::Player);
+    manager.addRequester(robot, SCM::PriorityClass::Robot);
+    const std::vector<glm::ivec3> expected{spawn, permanent, core, player, robot};
+    EXPECT_EQ(manager.queuedChunks(10, {}), expected);
+    EXPECT_EQ(manager.queuedChunks(10, {robot}), expected);
+    EXPECT_EQ(manager.queuedChunks(2, {robot}), (std::vector<glm::ivec3>{spawn, permanent}));
+    EXPECT_EQ(manager.requestedChunkCount(), 5u);
+    EXPECT_FALSE(manager.addPermanentChunk(ChunkLayout::blockToChunk(ChunkLayout::kWorldMax)));
+}
+
+TEST(ServerChunkManagerTest, PermanentChunksSurviveOrdinaryDemandAndResumeDelayedUnloadWhenRemoved) {
+    const auto now = SCM::TimePoint{};
+    const auto delay = std::chrono::seconds(3);
+    const glm::ivec3 pos{2, 3, 4};
+    SCM manager(delay, {});
+    EXPECT_TRUE(manager.addPermanentChunk(pos));
+    EXPECT_FALSE(manager.addPermanentChunk(pos));
+    ASSERT_NO_FATAL_FAILURE(loadChunk(manager, pos));
+    manager.addRequester(pos, SCM::PriorityClass::Player);
+    manager.addRetention(pos);
+    manager.removeRequester(pos, SCM::PriorityClass::Player, now);
+    manager.removeRetention(pos, now);
+    EXPECT_EQ(manager.requestedChunkCount(), 1u);
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + delay * 10).empty());
+    EXPECT_FALSE(manager.markUnloaded(pos));
+    EXPECT_TRUE(manager.removePermanentChunk(pos, now));
+    EXPECT_FALSE(manager.removePermanentChunk(pos, now));
+    EXPECT_EQ(manager.requestedChunkCount(), 0u);
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + delay / 2).empty());
+    EXPECT_EQ(manager.chunksReadyToUnload(now + delay), (std::vector<glm::ivec3>{pos}));
+    EXPECT_TRUE(manager.addPermanentChunk(pos));
+    EXPECT_FALSE(manager.markUnloaded(pos));
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + delay * 10).empty());
+    EXPECT_TRUE(manager.removePermanentChunk(pos, now + delay));
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + delay).empty());
+    EXPECT_EQ(manager.chunksReadyToUnload(now + delay * 2), (std::vector<glm::ivec3>{pos}));
+    EXPECT_TRUE(manager.markUnloaded(pos));
+    manager.queuedChunks(10, {});
+    manager.chunksReadyToUnload(now + delay * 2);
+    EXPECT_EQ(manager.trackedChunkCount(), 0u);
+}
+
+TEST(ServerChunkManagerTest, RemovingPermanentLeavesPlayerAndRetentionDemandIntact) {
+    const auto now = SCM::TimePoint{};
+    const glm::ivec3 pos{2, 3, 4};
+    SCM manager(std::chrono::seconds(3), {});
+    manager.addRequester(pos, SCM::PriorityClass::Player);
+    ASSERT_NO_FATAL_FAILURE(loadChunk(manager, pos));
+    manager.addRetention(pos);
+    EXPECT_TRUE(manager.addPermanentChunk(pos));
+    EXPECT_EQ(manager.requestedChunkCount(), 1u);
+    EXPECT_TRUE(manager.removePermanentChunk(pos, now));
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + std::chrono::hours(1)).empty());
+    manager.removeRequester(pos, SCM::PriorityClass::Player, now);
+    EXPECT_EQ(manager.requestedChunkCount(), 0u);
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + std::chrono::hours(1)).empty());
+    manager.removeRetention(pos, now);
+    EXPECT_EQ(manager.chunksReadyToUnload(now + std::chrono::seconds(3)), (std::vector<glm::ivec3>{pos}));
+}
+
+TEST(ServerChunkManagerTest, RemovingPermanentCancelsQueuedGeneratingAndReadyChunks) {
+    const auto now = SCM::TimePoint{};
+    const glm::ivec3 pos{2, 3, 4};
+    for (int phase = 0; phase < 3; ++phase) {
+        SCOPED_TRACE(phase);
+        SCM manager(std::chrono::seconds(3), {});
+        ASSERT_TRUE(manager.addPermanentChunk(pos));
+        std::optional<uint64_t> generation;
+        if (phase > 0) {
+            generation = manager.beginGeneration(pos);
+            ASSERT_TRUE(generation);
+        }
+        if (phase == 2) ASSERT_TRUE(manager.finishGeneration(pos, *generation));
+        EXPECT_TRUE(manager.removePermanentChunk(pos, now));
+        EXPECT_TRUE(manager.queuedChunks(10, {}).empty());
+        if (phase == 1) EXPECT_FALSE(manager.finishGeneration(pos, *generation));
+        if (phase == 2) EXPECT_FALSE(manager.commitLoaded(pos, *generation));
+        EXPECT_EQ(manager.trackedChunkCount(), 0u);
+        EXPECT_TRUE(manager.addPermanentChunk(pos));
+        ASSERT_NO_FATAL_FAILURE(loadChunk(manager, pos));
+        EXPECT_EQ(manager.stateCount(SCM::State::Loaded), 1u);
+    }
+}
+
+TEST(ServerChunkManagerTest, SpawnDemandCannotBeRemovedThroughPermanentOrOrdinaryRequesters) {
+    const glm::ivec3 pos{0, 0, 0};
+    const auto now = SCM::TimePoint{};
+    SCM manager(std::chrono::seconds(3), {pos});
+    const auto generation = manager.beginGeneration(pos);
+    ASSERT_TRUE(generation);
+    manager.failGeneration(pos, *generation);
+    EXPECT_EQ(manager.queuedChunks(10, {}), (std::vector<glm::ivec3>{pos}));
+    ASSERT_NO_FATAL_FAILURE(loadChunk(manager, pos));
+    EXPECT_TRUE(manager.addPermanentChunk(pos));
+    manager.addRequester(pos, SCM::PriorityClass::LoadingCore);
+    EXPECT_TRUE(manager.removePermanentChunk(pos, now));
+    manager.removeRequester(pos, SCM::PriorityClass::LoadingCore, now);
+    manager.removeRequester(pos, SCM::PriorityClass::Spawn, now);
+    EXPECT_EQ(manager.requestedChunkCount(), 1u);
+    EXPECT_TRUE(manager.chunksReadyToUnload(now + std::chrono::hours(1)).empty());
+    EXPECT_FALSE(manager.markUnloaded(pos));
+    EXPECT_EQ(manager.spawnChunks().size(), 1u);
+    EXPECT_EQ(manager.spawnChunks().front(), pos);
+}
+
 TEST(ServerChunkManagerTest, RandomizedStateMachineMatchesReference) {
     SCOPED_TRACE("Seed: 0xC0FFEE1234567");
     Rng rng{0xC0FFEE1234567ull};
     const auto tickTime = [](long tick) {
         return SCM::TimePoint{} + std::chrono::milliseconds(tick * 100);
     };
-    SCM manager(std::chrono::milliseconds(kUnloadDelayTicks * 100));
+    SCM manager(std::chrono::milliseconds(kUnloadDelayTicks * 100), {});
     RefManager ref;
 
     std::map<int, DemandRequester> requesters;

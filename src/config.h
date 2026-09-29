@@ -123,11 +123,6 @@ struct AppConfig {
     int chunkViewRadiusVertical = 2;
     float entityViewRadius = 128.0f;
 
-    // [spawn]
-    glm::vec3 spawnPosition{0.0f, 10.0f, 0.0f};
-    float spawnYaw = -90.0f;
-    float spawnPitch = -12.0f;
-
     // [physics]
     float gravity = 9.8f;
     float jumpSpeed = 5.0f;
@@ -157,11 +152,6 @@ struct AppConfig {
         chunkViewRadiusHorizontal = cfg.getInt("server.chunk_view_radius_horizontal", chunkViewRadiusHorizontal);
         chunkViewRadiusVertical = cfg.getInt("server.chunk_view_radius_vertical", chunkViewRadiusVertical);
         entityViewRadius = cfg.getFloat("server.entity_view_radius", entityViewRadius);
-        spawnPosition.x = cfg.getFloat("spawn.x", spawnPosition.x);
-        spawnPosition.y = cfg.getFloat("spawn.y", spawnPosition.y);
-        spawnPosition.z = cfg.getFloat("spawn.z", spawnPosition.z);
-        spawnYaw = cfg.getFloat("spawn.yaw", spawnYaw);
-        spawnPitch = cfg.getFloat("spawn.pitch", spawnPitch);
         gravity = cfg.getFloat("physics.gravity", gravity);
         jumpSpeed = cfg.getFloat("physics.jump_speed", jumpSpeed);
         maxFallSpeed = cfg.getFloat("physics.max_fall_speed", maxFallSpeed);

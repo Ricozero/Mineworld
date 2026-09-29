@@ -1,17 +1,19 @@
 #include "server_chunk_manager.h"
 
 #include <algorithm>
+#include <cassert>
 #include <cstdlib>
 #include <tuple>
+#include <utility>
+
+#include "chunk_layout.h"
 
 namespace {
 
 constexpr int kMaxHorizontalDistanceSquared = (1 << 20) - 1;
 constexpr int kMaxVerticalDistance = (1 << 10) - 1;
 
-static_assert(static_cast<uint32_t>(ServerChunkManager::PriorityClass::Count) <= 4, "PriorityClass must fit in 2 bits");
-
-uint32_t sortKey(ServerChunkManager::PriorityClass priorityClass, glm::ivec3 chunkPos, const std::vector<glm::ivec3>& foci) {
+uint64_t sortKey(ServerChunkManager::PriorityClass priorityClass, glm::ivec3 chunkPos, const std::vector<glm::ivec3>& foci) {
     uint32_t distance = (1u << 30) - 1;
     for (const glm::ivec3& focus : foci) {
         const glm::ivec3 offset = chunkPos - focus;
@@ -19,12 +21,14 @@ uint32_t sortKey(ServerChunkManager::PriorityClass priorityClass, glm::ivec3 chu
         const auto vertical = static_cast<uint32_t>(std::min(std::abs(offset.y), kMaxVerticalDistance));
         distance = std::min(distance, (horizontal << 10) | vertical);
     }
-    return (static_cast<uint32_t>(priorityClass) << 30) | distance;
+    return (static_cast<uint64_t>(priorityClass) << 30) | distance;
 }
 
 }  // namespace
 
 ServerChunkManager::PriorityClass ServerChunkManager::Entry::priorityClass() const {
+    if (spawn) return PriorityClass::Spawn;
+    if (permanent) return PriorityClass::Permanent;
     for (size_t index = 0; index < requesterCounts.size(); ++index) {
         if (requesterCounts[index] > 0) {
             return static_cast<PriorityClass>(index);
@@ -33,14 +37,42 @@ ServerChunkManager::PriorityClass ServerChunkManager::Entry::priorityClass() con
     return static_cast<PriorityClass>(requesterCounts.size() - 1);
 }
 
-ServerChunkManager::ServerChunkManager(Clock::duration unloadDelay) : unloadDelay_(unloadDelay) {}
+ServerChunkManager::ServerChunkManager(Clock::duration unloadDelay, std::vector<glm::ivec3> spawnChunks)
+    : unloadDelay_(unloadDelay), spawnChunks_(std::move(spawnChunks)) {
+    for (const glm::ivec3 chunkPos : spawnChunks_) {
+        assert(ChunkLayout::isChunkInWorld(chunkPos));
+        Entry& entry = getOrCreateEntry(chunkPos);
+        if (!entry.hasRequester()) ++requestedCount_;
+        entry.spawn = true;
+        onDemandGained(chunkPos, entry);
+    }
+}
+
+bool ServerChunkManager::addPermanentChunk(glm::ivec3 chunkPos) {
+    if (!ChunkLayout::isChunkInWorld(chunkPos) || !permanentChunks_.insert(chunkPos).second) return false;
+    Entry& entry = getOrCreateEntry(chunkPos);
+    if (!entry.hasRequester()) ++requestedCount_;
+    entry.permanent = true;
+    onDemandGained(chunkPos, entry);
+    return true;
+}
+
+bool ServerChunkManager::removePermanentChunk(glm::ivec3 chunkPos, TimePoint now) {
+    if (permanentChunks_.erase(chunkPos) == 0) return false;
+    auto it = entries_.find(chunkPos);
+    Entry& entry = it->second;
+    entry.permanent = false;
+    if (!entry.hasRequester()) --requestedCount_;
+    onDemandLost(chunkPos, entry, now);
+    eraseIfUnused(it);
+    return true;
+}
 
 void ServerChunkManager::addRequester(glm::ivec3 chunkPos, PriorityClass priorityClass) {
     Entry& entry = getOrCreateEntry(chunkPos);
+    if (!entry.hasRequester()) ++requestedCount_;
     ++entry.requesterCounts[static_cast<size_t>(priorityClass)];
-    if (++entry.requesterCount == 1) {
-        ++requestedCount_;
-    }
+    ++entry.requesterCount;
     onDemandGained(chunkPos, entry);
 }
 
@@ -52,7 +84,8 @@ void ServerChunkManager::removeRequester(glm::ivec3 chunkPos, PriorityClass prio
 
     Entry& entry = it->second;
     --entry.requesterCounts[static_cast<size_t>(priorityClass)];
-    if (--entry.requesterCount == 0) {
+    --entry.requesterCount;
+    if (!entry.hasRequester()) {
         --requestedCount_;
     }
     onDemandLost(chunkPos, entry, now);
@@ -79,7 +112,7 @@ void ServerChunkManager::removeRetention(glm::ivec3 chunkPos, TimePoint now) {
 
 std::vector<glm::ivec3> ServerChunkManager::queuedChunks(size_t limit, const std::vector<glm::ivec3>& foci) {
     struct QueuedChunk {
-        uint32_t key;
+        uint64_t key;
         glm::ivec3 pos;
     };
 
@@ -120,7 +153,7 @@ std::vector<glm::ivec3> ServerChunkManager::queuedChunks(size_t limit, const std
 
 std::optional<uint64_t> ServerChunkManager::beginGeneration(glm::ivec3 chunkPos) {
     auto it = entries_.find(chunkPos);
-    if (it == entries_.end() || it->second.state != State::Queued || it->second.requesterCount == 0) {
+    if (it == entries_.end() || it->second.state != State::Queued || !it->second.hasRequester()) {
         return std::nullopt;
     }
 
@@ -137,7 +170,7 @@ bool ServerChunkManager::finishGeneration(glm::ivec3 chunkPos, uint64_t generati
     }
 
     Entry& entry = it->second;
-    if (entry.requesterCount == 0) {
+    if (!entry.hasRequester()) {
         setState(entry, State::Unloaded);
         eraseIfUnused(it);
         return false;
@@ -148,7 +181,7 @@ bool ServerChunkManager::finishGeneration(glm::ivec3 chunkPos, uint64_t generati
 
 bool ServerChunkManager::commitLoaded(glm::ivec3 chunkPos, uint64_t generationId) {
     auto it = entries_.find(chunkPos);
-    if (it == entries_.end() || it->second.state != State::ReadyToCommit || it->second.generationId != generationId || it->second.requesterCount == 0) {
+    if (it == entries_.end() || it->second.state != State::ReadyToCommit || it->second.generationId != generationId || !it->second.hasRequester()) {
         return false;
     }
 
@@ -165,7 +198,7 @@ void ServerChunkManager::failGeneration(glm::ivec3 chunkPos, uint64_t generation
     }
 
     Entry& entry = it->second;
-    if (entry.requesterCount > 0) {
+    if (entry.hasRequester()) {
         enqueue(chunkPos, entry);
         return;
     }
@@ -199,7 +232,7 @@ std::vector<glm::ivec3> ServerChunkManager::chunksReadyToUnload(TimePoint now) {
 
 bool ServerChunkManager::markUnloaded(glm::ivec3 chunkPos) {
     auto it = entries_.find(chunkPos);
-    if (it == entries_.end() || it->second.state != State::UnloadPending || it->second.requesterCount != 0 || it->second.retentionCount != 0) {
+    if (it == entries_.end() || it->second.state != State::UnloadPending || it->second.hasRequester() || it->second.retentionCount != 0) {
         return false;
     }
     setState(it->second, State::Unloaded);
@@ -210,7 +243,7 @@ bool ServerChunkManager::markUnloaded(glm::ivec3 chunkPos) {
 
 void ServerChunkManager::restoreLoaded(glm::ivec3 chunkPos, TimePoint now) {
     Entry& entry = getOrCreateEntry(chunkPos);
-    if (entry.requesterCount > 0 || entry.retentionCount > 0) {
+    if (entry.hasRequester() || entry.retentionCount > 0) {
         setState(entry, State::Loaded);
         entry.unloadTime = TimePoint::max();
         return;
@@ -255,7 +288,7 @@ void ServerChunkManager::scheduleUnload(glm::ivec3 chunkPos, Entry& entry, TimeP
 void ServerChunkManager::onDemandGained(glm::ivec3 chunkPos, Entry& entry) {
     switch (entry.state) {
         case State::Unloaded:
-            if (entry.requesterCount > 0) {
+            if (entry.hasRequester()) {
                 enqueue(chunkPos, entry);
             }
             break;
@@ -272,12 +305,12 @@ void ServerChunkManager::onDemandLost(glm::ivec3 chunkPos, Entry& entry, TimePoi
     switch (entry.state) {
         case State::Queued:
         case State::ReadyToCommit:
-            if (entry.requesterCount == 0) {
+            if (!entry.hasRequester()) {
                 setState(entry, State::Unloaded);
             }
             break;
         case State::Loaded:
-            if (entry.requesterCount == 0 && entry.retentionCount == 0) {
+            if (!entry.hasRequester() && entry.retentionCount == 0) {
                 scheduleUnload(chunkPos, entry, now);
             }
             break;
@@ -288,7 +321,7 @@ void ServerChunkManager::onDemandLost(glm::ivec3 chunkPos, Entry& entry, TimePoi
 
 void ServerChunkManager::eraseIfUnused(std::unordered_map<glm::ivec3, Entry>::iterator it) {
     const Entry& entry = it->second;
-    if (entry.state != State::Unloaded || entry.requesterCount > 0 || entry.retentionCount > 0 || entry.inQueuedList || entry.inUnloadPendingList) {
+    if (entry.state != State::Unloaded || entry.hasRequester() || entry.retentionCount > 0 || entry.inQueuedList || entry.inUnloadPendingList) {
         return;
     }
     --stateCounts_[static_cast<size_t>(entry.state)];

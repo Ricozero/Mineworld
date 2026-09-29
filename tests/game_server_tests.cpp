@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -42,16 +43,117 @@ void checkBatches(const FakeServer& wire, uint32_t id, BatchCounts& counts) {
     ASSERT_LE(counts.upsertBytes, 128 * 1024) << "server exceeded upsert budget";
 }
 
+TEST_F(GameServerNetworkTest, RejectsConnectionsUntilEntireSpawnColumnIsLoaded) {
+    auto transport = std::make_unique<FakeServer>();
+    auto* wire = transport.get();
+    GameServer server(std::move(transport));
+    auto system = std::make_unique<ActorWorldProbe>();
+    auto* probe = system.get();
+    server.registerSystem(std::move(system));
+    EXPECT_FALSE(server.isSpawnReady());
+    wire->connect(1);
+    server.update(0.0f);
+    EXPECT_FALSE(wire->hasSession(1));
+    EXPECT_TRUE(wire->sent.empty());
+    ASSERT_NE(probe->world, nullptr);
+    EXPECT_TRUE(probe->world->registry().view<PlayerComponent>().empty());
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
+    for (int y = -16; y < 16; ++y) ASSERT_NE(probe->terrain->findChunk({0, y, 0}), nullptr);
+    EXPECT_EQ(probe->terrain->findChunk({0, -17, 0}), nullptr);
+    EXPECT_EQ(probe->terrain->findChunk({0, 16, 0}), nullptr);
+    EXPECT_TRUE(wire->sent.empty());
+
+    wire->connect(2);
+    server.update(0.0f);
+    ASSERT_TRUE(wire->hasSession(2));
+    ASSERT_FALSE(wire->sent.empty());
+    NetServerHello hello;
+    ASSERT_TRUE(deserializeServerHello(wire->sent.front().payload, hello));
+    const auto below = ChunkLayout::worldToBlock(hello.position) - glm::ivec3(0, 1, 0);
+    EXPECT_NE(probe->terrain->getBlock(below).type, BlockType::Air);
+    for (int y = below.y + 1; y < ChunkLayout::kWorldMax.y; ++y) {
+        EXPECT_EQ(probe->terrain->getBlock({below.x, y, below.z}).type, BlockType::Air);
+    }
+    const auto position = hello.position;
+    wire->sent.clear();
+    wire->receive(2, serializeClientHello());
+    server.update(0.0f);
+    EXPECT_TRUE(std::none_of(wire->sent.begin(), wire->sent.end(), [](const NetEvent& event) { return getPacketType(event.payload) == Payload::ServerHello; }));
+    EXPECT_EQ(probe->world->registry().get<TransformComponent>(probe->world->getEntity(hello.actorId)).position, position);
+}
+
+class SpawnHeightTest : public GameTest, public testing::WithParamInterface<int> {};
+
+TEST_P(SpawnHeightTest, UsesHighestBlockTopAndColumnCenterOrZeroForEmptyColumn) {
+    auto transport = std::make_unique<FakeServer>();
+    auto* wire = transport.get();
+    GameServer server(std::move(transport));
+    auto system = std::make_unique<ActorWorldProbe>();
+    auto* probe = system.get();
+    server.registerSystem(std::move(system));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
+    const int height = GetParam();
+    for (int chunkY = -16; chunkY < 16; ++chunkY) {
+        ChunkData data;
+        for (int z = 0; z < 16; ++z) {
+            for (int x = 0; x < 16; ++x) {
+                const glm::ivec3 top{x, height, z};
+                if (ChunkLayout::blockToChunk(top).y == chunkY) {
+                    data.set(ChunkLayout::blockIndex(ChunkLayout::worldToLocal(top)), BlockData{BlockType::Leaves});
+                }
+            }
+        }
+        ASSERT_TRUE(probe->terrain->loadChunk({0, chunkY, 0}, 2, std::move(data)));
+    }
+    wire->connect(1);
+    server.update(0.0f);
+    ASSERT_FALSE(wire->sent.empty());
+    NetServerHello hello;
+    ASSERT_TRUE(deserializeServerHello(wire->sent.front().payload, hello));
+    EXPECT_EQ(hello.position.y, height < ChunkLayout::kWorldMin.y ? 0.0f : static_cast<float>(height + 1));
+    for (int axis : {0, 2}) {
+        EXPECT_GE(hello.position[axis], 0.5f);
+        EXPECT_LE(hello.position[axis], 15.5f);
+        EXPECT_EQ(hello.position[axis] - std::floor(hello.position[axis]), 0.5f);
+    }
+    const auto& transform = probe->world->registry().get<TransformComponent>(probe->world->getEntity(hello.actorId));
+    EXPECT_EQ(transform.position, hello.position);
+    EXPECT_EQ(transform.rotation.x, hello.pitch);
+    EXPECT_EQ(transform.rotation.y, hello.yaw);
+    const glm::ivec3 center = ChunkLayout::worldToChunk(hello.position);
+    size_t expectedCoreCount = 0;
+    for (int x = -1; x <= 1; ++x) {
+        for (int y = -1; y <= 1; ++y) {
+            for (int z = -1; z <= 1; ++z) {
+                const auto pos = center + glm::ivec3(x, y, z);
+                if (!ChunkLayout::isChunkInWorld(pos)) continue;
+                ++expectedCoreCount;
+                EXPECT_NE(std::find(hello.coreChunks.begin(), hello.coreChunks.end(), pos), hello.coreChunks.end());
+            }
+        }
+    }
+    EXPECT_EQ(hello.coreChunks.size(), expectedCoreCount);
+}
+
+INSTANTIATE_TEST_SUITE_P(WorldAndChunkBoundaries, SpawnHeightTest, testing::Values(-257, -256, -17, -1, 0, 15, 16, 254, 255));
+
 TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     auto& config = AppConfig::instance();
     config.chunkViewRadiusHorizontal = 14;
     config.chunkViewRadiusVertical = 1;
-    config.spawnPosition = {0.0f, 128.0f, 0.0f};
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
     wire->rejectedType = Payload::ChunkUpsertBatch;
     wire->connect(1);
+    server.update(0.0f);
+    wire->receive(1, serializeClientReady());
+    NetClientInput input;
+    input.sequence = 1;
+    input.position = {0.0f, 128.0f, 0.0f};
+    input.playerMode = PlayerMode::Spectator;
+    wire->receive(1, serializeClientInput(input));
     for (int i = 0; i < 20; ++i) {
         server.update(0.0f);
     }
@@ -79,8 +181,7 @@ TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     ASSERT_EQ(settled.upserts, 0) << "successful batches stayed pending";
 
     wire->receive(1, serializeClientReady());
-    NetClientInput input;
-    input.sequence = 1;
+    input.sequence = 2;
     input.position = {2000.0f, 128.0f, 0.0f};
     input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
@@ -96,7 +197,7 @@ TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     ASSERT_EQ(settled.unloads, 0) << "unloads remained pending after success";
 
     wire->rejectedType = Payload::ChunkUnloadBatch;
-    input.sequence = 2;
+    input.sequence = 3;
     input.position.x += 128.0f;
     wire->receive(1, serializeClientInput(input));
     wire->sent.clear();
@@ -143,6 +244,7 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     auto system = std::make_unique<ActorWorldProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
     wire->connect(1);
     wire->connect(2);
     server.update(0.1f);
@@ -227,11 +329,15 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     auto system = std::make_unique<ActorWorldProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
+    const glm::ivec3 permanentPos{100, 8, 100};
+    EXPECT_TRUE(server.addPermanentChunk(permanentPos));
+    EXPECT_FALSE(server.addPermanentChunk(permanentPos));
     wire->connect(1);
     for (int i = 0; i < 10; ++i) server.update(0.0f);
     ASSERT_NE(probe->world, nullptr);
     constexpr ActorId kActorId = 10000;
-    const auto entity = probe->world->createRobot(kActorId, "retained", {0.0f, 128.0f, 0.0f});
+    const auto entity = probe->world->createRobot(kActorId, "retained", {64.0f, 128.0f, 0.0f});
     probe->world->registry().get<TransformComponent>(entity).scale = glm::vec3(2.0f);
     wire->receive(1, serializeClientReady());
     NetClientInput input;
@@ -247,25 +353,31 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     server.update(0.0f);
     std::this_thread::sleep_for(std::chrono::milliseconds(3100));
     server.update(0.0f);
-    ASSERT_NE(probe->terrain->findChunk({0, 8, 0}), nullptr);
+    ASSERT_NE(probe->terrain->findChunk({4, 8, 0}), nullptr);
+    ASSERT_NE(probe->terrain->findChunk(permanentPos), nullptr);
+    EXPECT_TRUE(server.removePermanentChunk(permanentPos));
+    EXPECT_FALSE(server.removePermanentChunk(permanentPos));
     ASSERT_NE(probe->world->getEntity(kActorId), entt::entity(entt::null));
     probe->world->registry().remove<RobotComponent>(entity);
     server.update(0.0f);
     std::this_thread::sleep_for(std::chrono::milliseconds(3100));
     server.update(0.0f);
-    EXPECT_EQ(probe->terrain->findChunk({0, 8, 0}), nullptr);
+    EXPECT_EQ(probe->terrain->findChunk({4, 8, 0}), nullptr);
+    EXPECT_EQ(probe->terrain->findChunk(permanentPos), nullptr);
+    EXPECT_TRUE(server.isSpawnReady());
+    for (int y = -16; y < 16; ++y) EXPECT_NE(probe->terrain->findChunk({0, y, 0}), nullptr);
     EXPECT_EQ(probe->world->getEntity(kActorId), entity);
     input.sequence = 2;
-    input.position = {0.0f, 128.0f, 0.0f};
+    input.position = {64.0f, 128.0f, 0.0f};
     wire->receive(1, serializeClientInput(input));
     for (int i = 0; i < 10; ++i) server.update(0.0f);
     const auto retained = probe->world->getEntity(kActorId);
     ASSERT_EQ(retained, entity);
-    EXPECT_NE(probe->terrain->findChunk({0, 8, 0}), nullptr);
+    EXPECT_NE(probe->terrain->findChunk({4, 8, 0}), nullptr);
     EXPECT_FALSE(probe->world->registry().all_of<RobotComponent>(retained));
     EXPECT_EQ(probe->world->registry().get<NameComponent>(retained).name, "retained");
     EXPECT_EQ(probe->world->registry().get<TransformComponent>(retained).scale, glm::vec3(2.0f));
-    EXPECT_EQ(probe->world->registry().get<TransformComponent>(retained).position, glm::vec3(0.0f, 128.0f, 0.0f));
+    EXPECT_EQ(probe->world->registry().get<TransformComponent>(retained).position, glm::vec3(64.0f, 128.0f, 0.0f));
 }
 
 TEST_F(GameServerNetworkTest, ConsoleCommandsWorkWithoutAPlayer) {
@@ -303,6 +415,7 @@ TEST_F(GameServerNetworkTest, ChatBroadcastsToEverySessionAndCommandsReplyOnlyTo
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
     wire->connect(1);
     wire->connect(2);
     wire->sessions.insert(3);

@@ -15,8 +15,7 @@ public:
     const entt::registry& registry() const { return registry_; }
 
     entt::entity createActor(ActorId id, glm::vec3 position);
-    entt::entity createLocalPlayer(ActorId id, std::string_view name, uint32_t sessionId, glm::vec3 position, PlayerMode mode);
-    entt::entity createRemotePlayer(ActorId id, std::string_view name, glm::vec3 position, PlayerMode mode);
+    entt::entity createPlayer(ActorId id, std::string_view name, std::optional<uint32_t> sessionId, glm::vec3 position, PlayerMode mode);
     entt::entity createRobot(ActorId id, std::string_view name, glm::vec3 position);
     bool destroyActor(ActorId id);
     void destroyEntity(entt::entity entity);
@@ -26,8 +25,6 @@ public:
     void setPlayerMode(entt::entity entity, PlayerMode mode);
 
 private:
-    entt::entity createPlayerEntity(ActorId id, std::string_view name, std::optional<uint32_t> sessionId, glm::vec3 position, PlayerMode mode);
-
     entt::registry registry_;
     std::unordered_map<ActorId, entt::entity> idToEntity_;
 };

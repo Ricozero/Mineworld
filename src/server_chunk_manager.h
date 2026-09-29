@@ -7,7 +7,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtx/hash.hpp>
 #include <optional>
+#include <span>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 class ServerChunkManager {
@@ -23,6 +25,8 @@ public:
     };
 
     enum class PriorityClass : uint8_t {
+        Spawn,
+        Permanent,
         LoadingCore,
         Player,
         Robot,
@@ -32,7 +36,11 @@ public:
     using Clock = std::chrono::steady_clock;
     using TimePoint = Clock::time_point;
 
-    explicit ServerChunkManager(Clock::duration unloadDelay);
+    ServerChunkManager(Clock::duration unloadDelay, std::vector<glm::ivec3> spawnChunks);
+
+    bool addPermanentChunk(glm::ivec3 chunkPos);
+    bool removePermanentChunk(glm::ivec3 chunkPos, TimePoint now);
+    std::span<const glm::ivec3> spawnChunks() const { return spawnChunks_; }
 
     void addRequester(glm::ivec3 chunkPos, PriorityClass priorityClass);
     void removeRequester(glm::ivec3 chunkPos, PriorityClass priorityClass, TimePoint now);
@@ -61,10 +69,13 @@ private:
         std::array<uint32_t, static_cast<size_t>(PriorityClass::Count)> requesterCounts{};
         uint32_t requesterCount = 0;
         uint32_t retentionCount = 0;
+        bool spawn = false;
+        bool permanent = false;
         uint64_t generationId = 0;
         TimePoint unloadTime = TimePoint::max();
 
         PriorityClass priorityClass() const;
+        bool hasRequester() const { return requesterCount > 0 || spawn || permanent; }
     };
 
     Entry& getOrCreateEntry(glm::ivec3 chunkPos);
@@ -76,6 +87,8 @@ private:
     void eraseIfUnused(std::unordered_map<glm::ivec3, Entry>::iterator it);
 
     Clock::duration unloadDelay_;
+    const std::vector<glm::ivec3> spawnChunks_;
+    std::unordered_set<glm::ivec3> permanentChunks_;
     std::unordered_map<glm::ivec3, Entry> entries_;
     std::vector<glm::ivec3> queuedList_;
     std::vector<glm::ivec3> unloadPendingList_;

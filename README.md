@@ -63,17 +63,12 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-### 当前
-
-- 无
-
 ### 架构
 
 - 事件系统
 - 输入系统
 - Lua，Sol2，协程
 - Handle资源管理系统热加载（音乐，音效，材质，贴图集，着色器，脚本）
-- actor增量同步
 - 区域Region概念
   - 实体查询
   - 批量存取
@@ -81,7 +76,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 玩法分区
 - 服务器区块
   - 区块生成批量set接口
-  - 永久区块
   - 增量修改
   - 热区块和冷区块，冷区块使用RLE+区间树/线段树或者LZ4
   - leveldb，使用LZ4
@@ -99,19 +93,25 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 新区块平滑显示
   - 远距离区块景深
   - 区块LOD，优化draw call
+- 方块
+  - 24旋转态
+  - 定义数据化
+  - RayCast选择方块
+  - 破坏和放置方块
+  - 非方形方块
+  - 贴图集
+  - LOD
+- 实体
+  - 方块实体
+  - 敌人/中立/友好NPC
+  - 增量同步
 
 ### 玩法
 
-- 24旋转态
-- RayCast选择方块
-- 破坏和放置方块
-- 方块定义数据化
 - 地形生成：Perlin Noise，Simplex Noise，3D Noise，Wave Function Collapse
 - 世界生成：温度场/湿度场/大陆性/侵蚀度/山脉强度，河流，建筑
 - 寻路算法：NavMesh，Jump Point Search
 - 类似红石的门电路
-- NPC实体
-- 删除spawn配置，改成自动寻找最高点
 - 传送
   - 重发coreChunks
   - 客户端视野，避免cull grid过大
@@ -121,8 +121,8 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ### 网络
 
-- 控制、实体、必需区块和普通区块使用独立队列，按顺序发送，存在队头阻塞后再考虑 KCP 多通道
-- 字节令牌桶限制区块进入 KCP 的速率，超过 KCP 高水位时暂停普通区块
+- 队头阻塞时考虑 KCP 多通道
+- 字节令牌桶限制区块进入 KCP 的速率
 - Snapshot 和输入都可能停止发送时，增加 KeepAlive
 - 考虑公网：三次握手，NAT
 - 增加服务器错误，当前handleHandshake和onClientHello等地方出错会等待超时
@@ -130,11 +130,9 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 ### 渲染
 
 - 线框模式
-- 贴图集，材质
 - 阴影映射
 - 环境光遮蔽
 - 方块光照传播算法
-- LOD
 - 光线追踪
 - ImGui动态纹理
   - 删除GetGlyphRangesChineseFull

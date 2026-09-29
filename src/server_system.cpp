@@ -10,15 +10,6 @@
 #include "entity.h"
 #include "profiler.h"
 
-namespace {
-
-std::mt19937& randomEngine() {
-    static std::mt19937 engine(std::random_device{}());
-    return engine;
-}
-
-}  // namespace
-
 void PhysicsSystem::update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float deltaTime) {
     MW_PROFILE_SCOPE("Server.Physics");
 
@@ -39,10 +30,10 @@ void PhysicsSystem::updateMovement(VoxelWorld& voxelWorld, ActorWorld& actorWorl
         if (random.changeDirectionTimer <= 0.0f) {
             random.changeDirectionTimer = random.changeDirectionInterval;
             std::uniform_real_distribution<float> angleDistribution(0.0f, 2.0f * std::numbers::pi_v<float>);
-            const float angle = angleDistribution(randomEngine());
+            const float angle = angleDistribution(randomEngine_);
             random.targetDirection = glm::vec3(std::cos(angle), 0.0f, std::sin(angle));
-            const bool willJump = std::bernoulli_distribution(1.0 / 3.0)(randomEngine());
-            random.jumpInterval = willJump ? std::uniform_real_distribution<float>(1.0f, 3.0f)(randomEngine()) : 0.0f;
+            const bool willJump = std::bernoulli_distribution(1.0 / 3.0)(randomEngine_);
+            random.jumpInterval = willJump ? std::uniform_real_distribution<float>(1.0f, 3.0f)(randomEngine_) : 0.0f;
             random.jumpTimer = random.jumpInterval;
         }
 
