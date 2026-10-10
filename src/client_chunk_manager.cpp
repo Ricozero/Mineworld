@@ -145,6 +145,9 @@ ClientChunkManager::MeshTaskResult ClientChunkManager::completeMeshTask(const Me
         ++drawableRevision_;
     }
     renderChunk.binding = binding;
+    if (binding.isValid() && renderChunk.fadeStartTime == TimePoint{}) {
+        renderChunk.fadeStartTime = Clock::now();
+    }
     if (renderChunk.connectivity != mesh.connectivity) {
         renderChunk.connectivity = mesh.connectivity;
         ++topologyRevision_;

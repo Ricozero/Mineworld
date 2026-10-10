@@ -115,6 +115,7 @@ private:
     int windowHeight_ = 720;
     ShaderProgram unlitShader_;
     ShaderProgram chunkShader_;
+    uint16_t chunkFadeUniform_ = 0xffff;
 
     // Camera
     glm::vec3 cameraPosition_{8.0f, 6.0f, 24.0f};

@@ -57,6 +57,7 @@ constexpr size_t kMaxBatchVertices = UINT16_MAX;
 constexpr float kVerticalFieldOfView = 70.0f;
 constexpr float kNearPlane = 0.1f;
 constexpr float kFarPlane = 1000.0f;
+constexpr auto kChunkFadeDuration = std::chrono::duration<float>(0.4f);
 constexpr auto kConsoleMessageDisplayDuration = std::chrono::seconds(10);
 constexpr auto kConsoleMessageFadeDuration = std::chrono::seconds(2);
 
@@ -855,12 +856,19 @@ bool RenderContext::loadShaders() {
     if (!loadProgram("vs_chunk.sc.bin", "fs_chunk.sc.bin", chunkShader_.program)) {
         return false;
     }
+    const bgfx::UniformHandle fadeUniform = bgfx::createUniform("u_chunkFade", bgfx::UniformType::Vec4);
+    if (!bgfx::isValid(fadeUniform)) {
+        logging::error("Failed to create chunk fade uniform");
+        return false;
+    }
+    chunkFadeUniform_ = fadeUniform.idx;
     return true;
 }
 
 void RenderContext::destroyShaders() {
     destroyHandle<bgfx::ProgramHandle>(unlitShader_.program);
     destroyHandle<bgfx::ProgramHandle>(chunkShader_.program);
+    destroyHandle<bgfx::UniformHandle>(chunkFadeUniform_);
 }
 
 bool RenderContext::initializeImGui() {
@@ -999,6 +1007,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
         if (bgfx::isValid(quadIndexBuffer)) {
             int64_t submittedChunks = 0;
             int64_t submittedVertices = 0;
+            const auto now = std::chrono::steady_clock::now();
             for (uint32_t index : visibleIndices) {
                 const DrawableChunk& visible = chunks[index];
                 const ChunkMeshBinding& binding = visible.binding;
@@ -1008,6 +1017,11 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 const glm::ivec3 chunkPos = visible.chunkPos;
                 const glm::vec3 center = (glm::vec3(chunkPos) + glm::vec3(0.5f)) * static_cast<float>(ChunkLayout::kSize);
                 const glm::vec3 offset = center - cameraPosition_;
+
+                const float elapsedSeconds = std::chrono::duration<float>(now - visible.fadeStartTime).count();
+                const float t = std::clamp(elapsedSeconds / kChunkFadeDuration.count(), 0.0f, 1.0f);
+                const float fade[4] = {t * t * (3.0f - 2.0f * t), 0.0f, 0.0f, 0.0f};
+                bgfx::setUniform(bgfx::UniformHandle{chunkFadeUniform_}, fade);
 
                 float model[16];
                 bx::mtxTranslate(model, static_cast<float>(chunkPos.x * ChunkLayout::kSize), static_cast<float>(chunkPos.y * ChunkLayout::kSize), static_cast<float>(chunkPos.z * ChunkLayout::kSize));

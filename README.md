@@ -90,7 +90,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 多线程网格构建
   - 区块边界用颜色表示不同加载状态
   - 贪婪网格，影响纹理/平滑光照/AO/透明
-  - 新区块平滑显示
   - 远距离区块景深
   - 区块LOD，优化draw call
 - 方块

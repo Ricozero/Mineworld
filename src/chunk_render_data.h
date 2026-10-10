@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <cstdint>
 #include <span>
 
@@ -9,6 +10,7 @@ struct DrawableChunk {
     glm::ivec3 chunkPos{0};
     ChunkFaceConnectivity connectivity = kOpenChunkFaceConnectivity;
     ChunkMeshBinding binding;
+    std::chrono::steady_clock::time_point fadeStartTime{};
 };
 
 struct ChunkRenderView {
