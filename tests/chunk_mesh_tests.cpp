@@ -221,7 +221,7 @@ std::vector<MeshQuad> sortedQuads(const std::vector<ChunkVertex>& vertices) {
 }
 
 void loadUniform(VoxelWorld& world, glm::ivec3 chunkPos, BlockData block) {
-    world.loadChunk(chunkPos, 1, ChunkData{block});
+    world.loadChunk(chunkPos, ChunkData{block});
 }
 
 void loadPalette(VoxelWorld& world, glm::ivec3 chunkPos, const std::array<BlockData, kBlockCount>& blocks) {
@@ -230,7 +230,7 @@ void loadPalette(VoxelWorld& world, glm::ivec3 chunkPos, const std::array<BlockD
     for (size_t index = 0; index < kBlockCount; ++index) {
         data.set(index, blocks[index]);
     }
-    world.loadChunk(chunkPos, 1, std::move(data));
+    world.loadChunk(chunkPos, std::move(data));
 }
 
 void compareMesh(ChunkMesh& scratch, const VoxelWorld& world, glm::ivec3 chunkPos, const char* what) {

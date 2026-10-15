@@ -19,8 +19,8 @@ std::vector<uint8_t> malformedBatch(uint8_t compression, uint32_t rawSize) {
     const auto valid = ChunkCodec::encode(ChunkData{});
     const mineworld::net::IVec3 pos{0, 0, 0};
     const auto blocks = builder.CreateVector(valid.bytes);
-    const auto first = mineworld::net::CreateChunkUpsert(builder, &pos, 1, 0, 3, blocks);
-    const auto last = mineworld::net::CreateChunkUpsert(builder, &pos, 2, compression, rawSize, blocks);
+    const auto first = mineworld::net::CreateChunkUpsert(builder, &pos, 0, 3, blocks);
+    const auto last = mineworld::net::CreateChunkUpsert(builder, &pos, compression, rawSize, blocks);
     const std::vector entries{first, last};
     const auto batch = mineworld::net::CreateChunkUpsertBatch(builder, builder.CreateVector(entries));
     const auto root = mineworld::net::CreateNetMessage(builder, Payload::ChunkUpsertBatch, batch.Union());
@@ -31,12 +31,12 @@ std::vector<uint8_t> malformedBatch(uint8_t compression, uint32_t rawSize) {
 TEST(ChunkProtocolTest, BatchRoundTripAndLimits) {
     flatbuffers::FlatBufferBuilder builder;
     Chunk chunk({0, 0, 0});
-    chunk.applyData(9, patternedData(false));
+    chunk.applyData(patternedData(false));
     std::vector<NetChunkUpsert> entries;
     for (int i = 0; i < 64; ++i) {
-        entries.push_back(NetChunkUpsert{{i, 0, 0}, chunk.getEncodedSnapshot()});
+        entries.push_back(NetChunkUpsert{{i, 0, 0}, chunk.getEncodedData()});
     }
-    entries.front().snapshot = Chunk({0, 0, 0}).getEncodedSnapshot();
+    entries.front().data = Chunk({0, 0, 0}).getEncodedData();
     auto bytes = serializeChunkUpsertBatch(entries, builder);
     ASSERT_FALSE(bytes.empty()) << "64-entry batch failed";
     ASSERT_LE(bytes.size(), kMaxChunkBatchBytes) << "64-entry batch failed";
@@ -45,7 +45,6 @@ TEST(ChunkProtocolTest, BatchRoundTripAndLimits) {
     ASSERT_EQ(decoded.size(), 64) << "batch round trip failed";
     ASSERT_NO_FATAL_FAILURE(sameBlocks(decoded.back().blocks, chunk.getData()));
     ASSERT_EQ(decoded.back().chunkPos.x, 63) << "batch metadata changed";
-    ASSERT_EQ(decoded.back().revision, 9) << "batch metadata changed";
     ASSERT_FALSE(deserializeChunkUpsertBatch(malformedBatch(255, 3), decoded)) << "partially published unknown-codec batch";
     ASSERT_EQ(decoded.size(), 64) << "partially published unknown-codec batch";
     ASSERT_FALSE(deserializeChunkUpsertBatch(malformedBatch(0, 4), decoded)) << "partially published invalid-length batch";
@@ -55,11 +54,10 @@ TEST(ChunkProtocolTest, BatchRoundTripAndLimits) {
     ASSERT_TRUE(serializeChunkUpsertBatch(entries, builder).empty()) << "accepted 65-entry batch";
     ASSERT_TRUE((serializeChunkUpsertBatch({}, builder).empty())) << "accepted empty batch";
 
-    auto raw = std::make_shared<EncodedChunkSnapshot>();
-    raw->revision = 1;
+    auto raw = std::make_shared<EncodedChunkData>();
     const auto noise = patternedData(true);
-    noise.serialize(raw->data.bytes);
-    raw->data.uncompressedSize = static_cast<uint32_t>(raw->data.bytes.size());
+    noise.serialize(raw->bytes);
+    raw->uncompressedSize = static_cast<uint32_t>(raw->bytes.size());
     entries.assign(64, NetChunkUpsert{{0, 0, 0}, raw});
     ASSERT_TRUE(serializeChunkUpsertBatch(entries, builder).empty()) << "accepted batch over 32 KiB";
     while ((bytes = serializeChunkUpsertBatch(entries, builder)).empty()) {
@@ -71,12 +69,11 @@ TEST(ChunkProtocolTest, BatchRoundTripAndLimits) {
     entries.push_back(entries.back());
     ASSERT_TRUE(serializeChunkUpsertBatch(entries, builder).empty()) << "boundary plus one was accepted";
 
-    std::vector<NetChunkUnload> unloads(256, NetChunkUnload{{0, 0, 0}, 9});
+    std::vector<NetChunkUnload> unloads(256, NetChunkUnload{{0, 0, 0}});
     std::vector<NetChunkUnload> unloadResult;
     bytes = serializeChunkUnloadBatch(unloads, builder);
     ASSERT_TRUE(deserializeChunkUnloadBatch(bytes, unloadResult)) << "unload round trip failed";
     ASSERT_EQ(unloadResult.size(), 256) << "unload round trip failed";
-    ASSERT_EQ(unloadResult[0].revision, 9) << "unload revision changed";
     unloads.push_back(unloads.back());
     ASSERT_TRUE(serializeChunkUnloadBatch(unloads, builder).empty()) << "accepted 257 unloads";
     ASSERT_FALSE(deserializeChunkUpsertBatch(bytes, decoded)) << "accepted unload as upsert";
@@ -268,6 +265,32 @@ TEST(CommandProtocolTest, ResponseSuccessMessageAndTypedRequestRoundTrip) {
     ASSERT_TRUE(deserializeCommandRequest(serializeCommandRequest(*parsed.command), request));
     EXPECT_TRUE(validateCommand(request).empty());
     EXPECT_EQ(std::get<glm::vec3>(request.arguments[1]), glm::vec3(1, 2, 3));
+}
+
+TEST(BlockProtocolTest, RoundTripAndMalformedUpdates) {
+    NetBlockEdit request{{-17, 2, 31}, BlockEditAction::Place, {BlockType::Wood, BlockOrientation::East}};
+    NetBlockEdit decoded;
+    ASSERT_TRUE(deserializeBlockEdit(serializeBlockEdit(request), decoded));
+    EXPECT_EQ(decoded.blockPos, request.blockPos);
+    EXPECT_EQ(decoded.action, request.action);
+    EXPECT_EQ(decoded.block, request.block);
+    NetBlockUpdate update{request.blockPos, request.block}, result;
+    const auto packet = serializeBlockUpdate(update);
+    ASSERT_TRUE(deserializeBlockUpdate(packet, result));
+    EXPECT_EQ(result.blockPos, update.blockPos);
+    EXPECT_EQ(result.block, update.block);
+    EXPECT_FALSE(deserializeBlockEdit(packet, decoded));
+    EXPECT_FALSE(deserializeBlockUpdate(std::span(packet).first(packet.size() / 2), result));
+    request.action = BlockEditAction::Count;
+    EXPECT_TRUE(serializeBlockEdit(request).empty());
+    update.block.type = BlockType::Count;
+    EXPECT_TRUE(serializeBlockUpdate(update).empty());
+    flatbuffers::FlatBufferBuilder builder;
+    const mineworld::net::IVec3 pos{0, 0, 0};
+    const auto invalid = mineworld::net::CreateBlockUpdate(builder, &pos, 0xffff);
+    const auto root = mineworld::net::CreateNetMessage(builder, Payload::BlockUpdate, invalid.Union());
+    mineworld::net::FinishNetMessageBuffer(builder, root);
+    EXPECT_FALSE(deserializeBlockUpdate({builder.GetBufferPointer(), builder.GetSize()}, result));
 }
 
 }  // namespace

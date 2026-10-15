@@ -37,7 +37,7 @@ GameClient::GameClient(RenderContext* renderContext, std::string address, uint16
 }
 
 GameClient::GameClient(RenderContext* renderContext, std::unique_ptr<INetClient> netClient)
-    : chunkManager_(voxelWorld_, renderContext != nullptr), netClient_(std::move(netClient)), renderContext_(renderContext) {
+    : chunkManager_(voxelWorld_, renderContext != nullptr), renderContext_(renderContext), netClient_(std::move(netClient)) {
 }
 
 GameClient::~GameClient() = default;
@@ -80,12 +80,14 @@ void GameClient::update(float deltaTime) {
     }
 
     replayEntitySnapshots();
-    rebuildChunkMeshes();
     updateRemoteInterpolation(deltaTime);
     for (auto& system : systems_) {
         system->update(voxelWorld_, actorWorld_, deltaTime);
     }
     sendInputToServer();
+    updateBlockInteraction();
+    rebuildChunkMeshes();
+    renderWorld();
     sendPendingMessages();
 }
 
@@ -174,7 +176,7 @@ void GameClient::onServerPacket(const std::vector<uint8_t>& packet) {
                 break;
             }
             for (auto& chunk : chunks) {
-                const bool applied = chunkManager_.upsert(chunk.chunkPos, chunk.revision, std::move(chunk.blocks));
+                const bool applied = chunkManager_.upsert(chunk.chunkPos, std::move(chunk.blocks));
                 MW_PROFILE_COUNTER("Client.ChunkUpsertApplied", applied ? 1 : 0);
                 MW_PROFILE_COUNTER("Client.ChunkUpsertDropped", applied ? 0 : 1);
             }
@@ -187,10 +189,20 @@ void GameClient::onServerPacket(const std::vector<uint8_t>& packet) {
                 break;
             }
             for (const auto& chunk : chunks) {
-                const bool applied = chunkManager_.unload(chunk.chunkPos, chunk.revision);
+                const bool applied = chunkManager_.unload(chunk.chunkPos);
                 MW_PROFILE_COUNTER("Client.ChunkUnloadApplied", applied ? 1 : 0);
                 MW_PROFILE_COUNTER("Client.ChunkUnloadDropped", applied ? 0 : 1);
             }
+            break;
+        }
+        case Payload::BlockUpdate: {
+            NetBlockUpdate update;
+            if (!deserializeBlockUpdate(packet, update)) {
+                fail("Invalid block update");
+                break;
+            }
+            const bool changed = chunkManager_.updateBlock(update.blockPos, update.block);
+            MW_PROFILE_COUNTER("Client.BlockUpdatesChanged", changed ? 1 : 0);
             break;
         }
         case Payload::CommandResponse: {
@@ -268,7 +280,6 @@ void GameClient::tryEnterRunning() {
 
     if (renderContext_) {
         registerSystem(std::make_unique<InputSystem>(renderContext_, localSessionId_));
-        registerSystem(std::make_unique<RenderSystem>(renderContext_, chunkManager_, chunkCuller_, localSessionId_));
     }
 
     chunkManager_.clearCoreChunks();
@@ -308,7 +319,7 @@ void GameClient::sendInputToServer() {
             continue;
         }
         const auto& transform = view.get<TransformComponent>(entity);
-        const auto& player = view.get<PlayerComponent>(entity);
+        const auto& controllerInput = registry.get<ControllerInputComponent>(entity);
         NetClientInput input;
         input.position = transform.position;
         if (registry.all_of<PhysicsComponent>(entity)) {
@@ -316,9 +327,40 @@ void GameClient::sendInputToServer() {
         }
         input.yaw = transform.rotation.y;
         input.pitch = transform.rotation.x;
-        input.playerMode = player.mode;
+        input.playerMode = controllerInput.playerMode;
         input.sequence = nextInputSequence_++;
         netClient_->send(serializeClientInput(input));
+        break;
+    }
+}
+
+bool GameClient::editBlock(BlockEditAction action) {
+    if (state_ != State::Running || !netClient_) return false;
+    if (renderContext_ && !renderContext_->canSelectBlock()) return false;
+    auto& registry = actorWorld_.registry();
+    for (auto entity : registry.view<SessionComponent, TransformComponent, PlayerComponent>()) {
+        if (registry.get<SessionComponent>(entity).sessionId != localSessionId_) continue;
+        const auto target = blockEditTarget(voxelWorld_, registry, entity, action);
+        if (!target) return false;
+        const BlockData block = action == BlockEditAction::Break ? BlockData{} : BlockData{BlockType::Stone};
+        netClient_->send(serializeBlockEdit({*target, action, block}));
+        return chunkManager_.updateBlock(*target, block);
+    }
+    return false;
+}
+
+void GameClient::updateBlockInteraction() {
+    if (!renderContext_) return;
+    renderContext_->setBlockSelection(std::nullopt);
+    if (!renderContext_->canSelectBlock()) return;
+    auto& registry = actorWorld_.registry();
+    for (auto entity : registry.view<SessionComponent, TransformComponent, PlayerComponent, ControllerInputComponent>()) {
+        if (registry.get<SessionComponent>(entity).sessionId != localSessionId_) continue;
+        if (registry.get<PlayerComponent>(entity).mode != PlayerMode::Survival) break;
+        const auto& input = registry.get<ControllerInputComponent>(entity);
+        if (input.breakBlock) editBlock(BlockEditAction::Break);
+        else if (input.placeBlock) editBlock(BlockEditAction::Place);
+        renderContext_->setBlockSelection(selectPlayerBlock(voxelWorld_, registry.get<TransformComponent>(entity)));
         break;
     }
 }
@@ -427,15 +469,15 @@ void GameClient::replayEntitySnapshots() {
             continue;
         }
         actorWorld_.setName(entity, actor.name);
+        if (actor.entityType == EntityType::Player) {
+            actorWorld_.setPlayerMode(entity, actor.playerMode);
+        }
         if (registry.all_of<SessionComponent>(entity)) {
             continue;
         }
         registry.emplace_or_replace<ReplicationStateComponent>(entity, snapshot.sequence);
-        if (actor.entityType == EntityType::Player) {
-            actorWorld_.setPlayerMode(entity, actor.playerMode);
-        }
         auto& interpolation = registry.get_or_emplace<InterpolationComponent>(entity);
-        interpolation.samples.push_back(InterpolationSample{actor.position, glm::vec3(actor.pitch, actor.yaw, 0.0f), actor.velocity, actor.playerMode, snapshotClock_});
+        interpolation.samples.push_back(InterpolationSample{actor.position, glm::vec3(actor.pitch, actor.yaw, 0.0f), actor.velocity, snapshotClock_});
         constexpr size_t kMaxSamples = 8;
         while (interpolation.samples.size() > kMaxSamples) {
             interpolation.samples.pop_front();
@@ -497,6 +539,28 @@ void GameClient::rebuildChunkMeshes() {
     MW_PROFILE_GAUGE("Client.MeshRebuildBacklog", static_cast<double>(chunkManager_.dirtyMeshCount()));
 }
 
+void GameClient::renderWorld() {
+    if (!renderContext_) {
+        return;
+    }
+    MW_PROFILE_SCOPE("Client.Render");
+
+    auto& registry = actorWorld_.registry();
+    auto view = registry.view<SessionComponent, TransformComponent, PlayerComponent>();
+    for (auto entity : view) {
+        const auto& session = view.get<SessionComponent>(entity);
+        if (session.sessionId != localSessionId_) {
+            continue;
+        }
+        const auto& transform = view.get<TransformComponent>(entity);
+        const auto& player = view.get<PlayerComponent>(entity);
+        renderContext_->setCamera(transform.position, transform.rotation.y, transform.rotation.x, player.mode, localSessionId_);
+        break;
+    }
+
+    renderContext_->render(actorWorld_, chunkManager_, chunkCuller_);
+}
+
 void GameClient::updateRemoteInterpolation(float deltaTime) {
     MW_PROFILE_SCOPE("Client.RemoteInterpolation");
     snapshotClock_ += deltaTime;
@@ -535,9 +599,6 @@ void GameClient::updateRemoteInterpolation(float deltaTime) {
         transform.rotation = glm::mix(from.rotation, to.rotation, t);
         if (registry.all_of<PhysicsComponent>(entity)) {
             registry.get<PhysicsComponent>(entity).velocity = glm::mix(from.velocity, to.velocity, t);
-        }
-        if (registry.all_of<PlayerComponent>(entity)) {
-            registry.get<PlayerComponent>(entity).mode = to.playerMode;
         }
     }
     MW_PROFILE_GAUGE("Client.InterpolationHeadroomMs", minHeadroomMs == std::numeric_limits<double>::max() ? 0.0 : minHeadroomMs);

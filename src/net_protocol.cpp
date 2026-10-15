@@ -10,8 +10,6 @@
 
 namespace {
 
-constexpr size_t kMaxActors = 2048;
-
 template <typename Payload>
 std::vector<uint8_t> finishMessage(flatbuffers::FlatBufferBuilder& builder, flatbuffers::Offset<Payload> payload) {
     constexpr auto kPayloadType = mineworld::net::NetMessagePayloadTraits<Payload>::enum_value;
@@ -179,9 +177,6 @@ bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outI
 
 std::vector<uint8_t> serializeEntitySnapshot(uint32_t sequence, std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
     builder.Clear();
-    if (actors.size() > kMaxActors) {
-        return {};
-    }
     std::vector<flatbuffers::Offset<mineworld::net::ActorState>> entries;
     entries.reserve(actors.size());
     for (const auto* state : actors) {
@@ -212,9 +207,6 @@ bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot
     NetEntitySnapshot result;
     result.sequence = snapshot->sequence();
     if (const auto* actors = snapshot->actors()) {
-        if (actors->size() > kMaxActors) {
-            return false;
-        }
         result.actors.reserve(actors->size());
         for (const mineworld::net::ActorState* actor : *actors) {
             if (!actor || actor->id() == 0) {
@@ -246,18 +238,18 @@ std::vector<uint8_t> serializeChunkUpsertBatch(std::span<const NetChunkUpsert> c
     std::vector<flatbuffers::Offset<mineworld::net::ChunkUpsert>> entries;
     entries.reserve(chunks.size());
     for (const auto& chunk : chunks) {
-        if (!chunk.snapshot || !ChunkLayout::isChunkInWorld(chunk.chunkPos)) {
+        if (!chunk.data || !ChunkLayout::isChunkInWorld(chunk.chunkPos)) {
             return {};
         }
-        const auto& data = chunk.snapshot->data;
-        if (data.compression >= ChunkCompression::Count || data.bytes.empty() || data.bytes.size() > ChunkData::kMaxSerializedSize ||
+        const auto& data = *chunk.data;
+        if (data.bytes.empty() || data.bytes.size() > ChunkData::kMaxSerializedSize ||
             data.uncompressedSize < ChunkData::kSerializedHeaderSize || data.uncompressedSize > ChunkData::kMaxSerializedSize ||
             (data.compression == ChunkCompression::None && data.bytes.size() != data.uncompressedSize)) {
             return {};
         }
         const auto pos = toFbIVec3(chunk.chunkPos);
         const auto blocks = builder.CreateVector(data.bytes);
-        entries.push_back(mineworld::net::CreateChunkUpsert(builder, &pos, chunk.snapshot->revision, toWireEnum(data.compression), data.uncompressedSize, blocks));
+        entries.push_back(mineworld::net::CreateChunkUpsert(builder, &pos, toWireEnum(data.compression), data.uncompressedSize, blocks));
     }
     auto bytes = finishMessage(builder, mineworld::net::CreateChunkUpsertBatch(builder, builder.CreateVector(entries)));
     return bytes.size() <= kMaxChunkBatchBytes ? std::move(bytes) : std::vector<uint8_t>{};
@@ -284,10 +276,9 @@ bool deserializeChunkUpsertBatch(std::span<const uint8_t> bytes, std::vector<Net
         }
         NetDecodedChunkUpsert decoded;
         decoded.chunkPos = fromFbIVec3(chunk->chunk_pos());
-        decoded.revision = chunk->revision();
         const auto* blocks = chunk->blocks();
         if (!ChunkLayout::isChunkInWorld(decoded.chunkPos) ||
-            !ChunkCodec::decode(fromWireEnum(chunk->compression(), ChunkCompression::Count), chunk->uncompressed_size(), std::span(blocks->data(), blocks->size()), decoded.blocks)) {
+            !ChunkCodec::decode(fromWireEnum(chunk->compression(), ChunkCompression::None), chunk->uncompressed_size(), std::span(blocks->data(), blocks->size()), decoded.blocks)) {
             return false;
         }
         result.push_back(std::move(decoded));
@@ -307,7 +298,7 @@ std::vector<uint8_t> serializeChunkUnloadBatch(std::span<const NetChunkUnload> c
         if (!ChunkLayout::isChunkInWorld(chunk.chunkPos)) {
             return {};
         }
-        entries.emplace_back(toFbIVec3(chunk.chunkPos), chunk.revision);
+        entries.emplace_back(toFbIVec3(chunk.chunkPos));
     }
     auto bytes = finishMessage(builder, mineworld::net::CreateChunkUnloadBatch(builder, builder.CreateVectorOfStructs(entries)));
     return bytes.size() <= kMaxChunkBatchBytes ? std::move(bytes) : std::vector<uint8_t>{};
@@ -333,9 +324,47 @@ bool deserializeChunkUnloadBatch(std::span<const uint8_t> bytes, std::vector<Net
         if (!ChunkLayout::isChunkInWorld(pos)) {
             return false;
         }
-        result.push_back(NetChunkUnload{pos, chunk->revision()});
+        result.push_back(NetChunkUnload{pos});
     }
     outChunks = std::move(result);
+    return true;
+}
+
+std::vector<uint8_t> serializeBlockEdit(const NetBlockEdit& edit) {
+    if (!ChunkLayout::isChunkInWorld(ChunkLayout::blockToChunk(edit.blockPos)) || !isValidBlock(edit.block)) return {};
+    return finishMessage([&](flatbuffers::FlatBufferBuilder& builder) {
+        const auto pos = toFbIVec3(edit.blockPos);
+        return mineworld::net::CreateBlockEdit(builder, &pos, toWireEnum(edit.action), packBlock(edit.block));
+    });
+}
+
+bool deserializeBlockEdit(std::span<const uint8_t> bytes, NetBlockEdit& outEdit) {
+    const auto* message = tryGetMessage(bytes);
+    if (!message || message->payload_type() != mineworld::net::NetMessagePayload::BlockEdit) return false;
+    const auto* edit = message->payload_as_BlockEdit();
+    if (!edit || !edit->block_pos()) return false;
+    NetBlockEdit result{fromFbIVec3(edit->block_pos()), fromWireEnum(edit->action(), BlockEditAction::Break), unpackBlock(edit->block())};
+    if (!ChunkLayout::isChunkInWorld(ChunkLayout::blockToChunk(result.blockPos)) || !isValidBlock(result.block)) return false;
+    outEdit = result;
+    return true;
+}
+
+std::vector<uint8_t> serializeBlockUpdate(const NetBlockUpdate& update) {
+    if (!ChunkLayout::isChunkInWorld(ChunkLayout::blockToChunk(update.blockPos)) || !isValidBlock(update.block)) return {};
+    return finishMessage([&](flatbuffers::FlatBufferBuilder& builder) {
+        const auto pos = toFbIVec3(update.blockPos);
+        return mineworld::net::CreateBlockUpdate(builder, &pos, packBlock(update.block));
+    });
+}
+
+bool deserializeBlockUpdate(std::span<const uint8_t> bytes, NetBlockUpdate& outUpdate) {
+    const auto* message = tryGetMessage(bytes);
+    if (!message || message->payload_type() != mineworld::net::NetMessagePayload::BlockUpdate) return false;
+    const auto* update = message->payload_as_BlockUpdate();
+    if (!update || !update->block_pos()) return false;
+    NetBlockUpdate result{fromFbIVec3(update->block_pos()), unpackBlock(update->block())};
+    if (!ChunkLayout::isChunkInWorld(ChunkLayout::blockToChunk(result.blockPos)) || !isValidBlock(result.block)) return false;
+    outUpdate = result;
     return true;
 }
 

@@ -4,6 +4,7 @@
 
 #include <asio.hpp>
 #include <cstdint>
+#include <deque>
 #include <glm/glm.hpp>
 #include <glm/gtx/hash.hpp>
 #include <limits>
@@ -41,11 +42,6 @@ private:
         Unload,
     };
 
-    struct PendingChunkUpdate {
-        ChunkOperation operation = ChunkOperation::Upsert;
-        uint32_t revision = 0;
-    };
-
     struct Session {
         static constexpr size_t kInitialEntitySnapshotBufferBytes = 8192;
         static constexpr glm::ivec3 kInvalidChunkPos{std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
@@ -65,13 +61,15 @@ private:
         std::vector<glm::ivec3> cachedVisibleChunks;
         std::vector<glm::ivec3> cachedRetentionChunks;
         std::vector<glm::ivec3> coreChunks;
-        std::unordered_map<glm::ivec3, PendingChunkUpdate> pendingChunkUpdates;
+        std::unordered_map<glm::ivec3, ChunkOperation> pendingChunkUpdates;
         flatbuffers::FlatBufferBuilder chunkUpdateBuilder{kMaxChunkBatchBytes};
+        std::deque<NetBlockUpdate> pendingBlockUpdates;
     };
 
     Session& getOrCreateSession(uint32_t sessionId);
     void sendEntitySnapshot(Session& session, float deltaTime);
     void sendChunkUpdates(Session& session);
+    void sendBlockUpdates(Session& session);
     void updateChunks();
     void rebuildSessionChunkDemand(Session& session, glm::ivec3 currentChunkPos, ServerChunkManager::TimePoint now);
     void releaseSessionChunkDemand(Session& session, ServerChunkManager::TimePoint now);
@@ -95,6 +93,7 @@ private:
     glm::vec3 chooseSpawnPosition();
     void onClientReady(uint32_t sessionId);
     void onClientInput(uint32_t sessionId, const NetClientInput& input);
+    void onBlockEdit(uint32_t sessionId, const NetBlockEdit& edit);
     CommandResponse onCommandRequest(std::optional<uint32_t> sessionId, const CommandRequest& command);
     bool onChatRequest(uint32_t sessionId, const std::string& text);
 

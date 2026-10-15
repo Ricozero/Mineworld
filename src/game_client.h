@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "actor_world.h"
+#include "chat.h"
 #include "chunk_culler.h"
 #include "chunk_mesh.h"
 #include "client_chunk_manager.h"
@@ -61,35 +62,46 @@ private:
     void tryEnterRunning();
     void fail(std::string reason);
     void sendInputToServer();
+    void updateBlockInteraction();
+    bool editBlock(BlockEditAction action);
     void sendPendingMessages();
     void pushMessage(Message message);
     void replayEntitySnapshots();
     void rebuildChunkMeshes();
+    void renderWorld();
     void updateRemoteInterpolation(float deltaTime);
 
+    // World
     VoxelWorld voxelWorld_;
     ActorWorld actorWorld_;
     ClientChunkManager chunkManager_;
+    std::vector<std::unique_ptr<System>> systems_;
+
+    // Rendering
+    RenderContext* renderContext_ = nullptr;
     ChunkCuller chunkCuller_;
     ChunkMesh meshScratch_;
-    std::vector<std::unique_ptr<System>> systems_;
-    uint32_t localSessionId_ = 0;
     bool meshPoolExhausted_ = false;
-    State state_ = State::Connecting;
-    std::string failureReason_;
-    float secondsSincePacket_ = 0.0f;
 
+    // Network
     asio::io_context ioContext_;
     std::unique_ptr<INetClient> netClient_;
+    State state_ = State::Connecting;
+    std::string failureReason_;
+    uint32_t localSessionId_ = 0;
+    float secondsSincePacket_ = 0.0f;
+    bool helloPending_ = true;
+    bool disconnectSent_ = false;
+    uint32_t nextInputSequence_ = 1;
+
+    // Entity
     std::deque<NetEntitySnapshot> entitySnapshotBuffer_;
     uint32_t lastEntitySnapshotSequence_ = 0;
+    double snapshotClock_ = 0.0;
+
+    // Message
     std::deque<std::vector<uint8_t>> pendingMessagePackets_;
     std::deque<Message> messages_;
     std::unordered_set<uint64_t> outstandingCommands_;
-    RenderContext* renderContext_ = nullptr;
-    bool helloPending_ = true;
-    bool disconnectSent_ = false;
-    double snapshotClock_ = 0.0;
-    uint32_t nextInputSequence_ = 1;
     uint64_t nextCommandRequestId_ = 1;
 };

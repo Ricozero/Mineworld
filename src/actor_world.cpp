@@ -31,10 +31,8 @@ entt::entity ActorWorld::createPlayer(ActorId id, std::string_view name, std::op
         return entity;
     }
     setName(entity, name);
-    PlayerComponent player;
-    player.mode = mode;
-    registry_.emplace<PlayerComponent>(entity, player);
-    registry_.emplace<ControllerInputComponent>(entity);
+    registry_.emplace<PlayerComponent>(entity).mode = mode;
+    registry_.emplace<ControllerInputComponent>(entity).playerMode = mode;
     registry_.emplace<MeshComponent>(entity, glm::vec4(0.18f, 0.42f, 0.85f, 1.0f), mode != PlayerMode::Spectator);
     if (sessionId) {
         registry_.emplace<SessionComponent>(entity, *sessionId);

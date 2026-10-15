@@ -62,7 +62,6 @@ table EntitySnapshot {
 
 table ChunkUpsert {
   chunk_pos:IVec3;
-  revision:uint;
   compression:ubyte;
   uncompressed_size:uint;
   blocks:[ubyte];
@@ -70,7 +69,6 @@ table ChunkUpsert {
 
 struct ChunkUnload {
   chunk_pos:IVec3;
-  revision:uint;
 }
 
 table ChunkUpsertBatch {
@@ -79,6 +77,17 @@ table ChunkUpsertBatch {
 
 table ChunkUnloadBatch {
   chunks:[ChunkUnload];
+}
+
+table BlockEdit {
+  block_pos:IVec3;
+  action:ubyte;
+  block:ushort;
+}
+
+table BlockUpdate {
+  block_pos:IVec3;
+  block:ushort;
 }
 
 table StringArgument {
@@ -143,10 +152,12 @@ union NetMessagePayload {
   EntitySnapshot,
   ChunkUpsertBatch,
   ChunkUnloadBatch,
+  BlockEdit,
+  BlockUpdate,
   CommandRequest,
   CommandResponse,
   ChatRequest,
-  ChatMessage
+  ChatMessage,
 }
 
 table NetMessage {

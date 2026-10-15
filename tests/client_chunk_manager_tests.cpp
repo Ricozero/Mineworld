@@ -41,13 +41,13 @@ TEST_F(ChunkFadeTest, StartsOnlyAfterFirstNonemptyMeshUpload) {
     using Clock = std::chrono::steady_clock;
     VoxelWorld world;
     ClientChunkManager manager(world);
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 1, ChunkData{}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{}));
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, Clock::time_point{});
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     EXPECT_FALSE(manager.renderData().chunks[0].binding.isValid());
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, Clock::time_point{});
 
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 2, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, Clock::time_point{});
     const auto beforeUpload = Clock::now();
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
@@ -60,12 +60,12 @@ TEST_F(ChunkFadeTest, StartsOnlyAfterFirstNonemptyMeshUpload) {
 TEST_F(ChunkFadeTest, RebuildsPreserveFadeEvenWhenMeshBecomesEmpty) {
     VoxelWorld world;
     ClientChunkManager manager(world);
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 1, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     const auto initialView = manager.renderData();
     const auto fadeStartTime = initialView.chunks[0].fadeStartTime;
 
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 2, ChunkData{BlockType::Sand}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Sand}));
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, fadeStartTime);
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     const auto rebuiltView = manager.renderData();
@@ -74,11 +74,11 @@ TEST_F(ChunkFadeTest, RebuildsPreserveFadeEvenWhenMeshBecomesEmpty) {
     EXPECT_EQ(rebuiltView.topologyRevision, initialView.topologyRevision);
     EXPECT_EQ(rebuiltView.drawableRevision, initialView.drawableRevision);
 
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 3, ChunkData{}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{}));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     EXPECT_FALSE(manager.renderData().chunks[0].binding.isValid());
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, fadeStartTime);
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 4, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     EXPECT_TRUE(manager.renderData().chunks[0].binding.isValid());
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, fadeStartTime);
@@ -87,13 +87,13 @@ TEST_F(ChunkFadeTest, RebuildsPreserveFadeEvenWhenMeshBecomesEmpty) {
 TEST_F(ChunkFadeTest, NeighborArrivalPreservesFadeDuringBoundaryRebuild) {
     VoxelWorld world;
     ClientChunkManager manager(world);
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 1, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     const auto initialView = manager.renderData();
     const auto fadeStartTime = initialView.chunks[0].fadeStartTime;
     const auto vertexCount = initialView.chunks[0].binding.vertexCount;
 
-    ASSERT_TRUE(manager.upsert({1, 0, 0}, 1, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({1, 0, 0}, ChunkData{BlockType::Stone}));
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, fadeStartTime);
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
@@ -105,40 +105,42 @@ TEST_F(ChunkFadeTest, ReloadRestartsFadeAndUnloadPreservesMovedChunk) {
     using Clock = std::chrono::steady_clock;
     VoxelWorld world;
     ClientChunkManager manager(world);
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 1, ChunkData{BlockType::Stone}));
-    ASSERT_TRUE(manager.upsert({2, 0, 0}, 1, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({2, 0, 0}, ChunkData{BlockType::Stone}));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     const auto originalFade = manager.renderData().chunks[0].fadeStartTime;
     const auto movedFade = manager.renderData().chunks[1].fadeStartTime;
-    ASSERT_TRUE(manager.unload({0, 0, 0}, 1));
+    ASSERT_TRUE(manager.unload({0, 0, 0}));
     ASSERT_EQ(manager.renderData().chunks.size(), 1u);
     EXPECT_EQ(manager.renderData().chunks[0].chunkPos, glm::ivec3(2, 0, 0));
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, movedFade);
 
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 2, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     EXPECT_EQ(manager.renderData().chunks[1].fadeStartTime, Clock::time_point{});
     ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
     EXPECT_GT(manager.renderData().chunks[1].fadeStartTime, originalFade);
     EXPECT_EQ(manager.renderData().chunks[0].fadeStartTime, movedFade);
 }
 
-TEST(ClientChunkManagerTest, HeadlessKeepsTerrainRevisionsWithoutMeshes) {
+TEST(ClientChunkManagerTest, HeadlessAppliesOrderedTerrainWithoutMeshes) {
     VoxelWorld world;
     ClientChunkManager manager(world, false);
     manager.setCoreChunks({{0, 0, 0}, {1, 0, 0}});
     EXPECT_FALSE(manager.areCoreChunksReady());
-    EXPECT_TRUE(manager.upsert({0, 0, 0}, 2, ChunkData{BlockType::Stone}));
+    EXPECT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     EXPECT_FALSE(manager.areCoreChunksReady());
-    EXPECT_TRUE(manager.upsert({1, 0, 0}, 1, ChunkData{}));
+    EXPECT_TRUE(manager.upsert({1, 0, 0}, ChunkData{}));
     EXPECT_TRUE(manager.areCoreChunksReady());
-    EXPECT_FALSE(manager.upsert({0, 0, 0}, 1, ChunkData{}));
+    EXPECT_TRUE(manager.upsert({0, 0, 0}, ChunkData{}));
+    EXPECT_EQ(world.getBlock({0, 0, 0}).type, BlockType::Air);
+    EXPECT_TRUE(manager.updateBlock({0, 0, 0}, BlockData{BlockType::Stone}));
     EXPECT_EQ(world.getBlock({0, 0, 0}).type, BlockType::Stone);
-    EXPECT_FALSE(manager.unload({0, 0, 0}, 1));
-    EXPECT_NE(world.findChunk({0, 0, 0}), nullptr);
-    EXPECT_TRUE(manager.unload({0, 0, 0}, 2));
+    EXPECT_TRUE(manager.unload({0, 0, 0}));
     EXPECT_EQ(world.findChunk({0, 0, 0}), nullptr);
-    EXPECT_TRUE(manager.upsert({0, 0, 0}, 3, ChunkData{BlockType::Sand}));
+    EXPECT_FALSE(manager.updateBlock({0, 0, 0}, BlockData{BlockType::Stone}));
+    EXPECT_EQ(world.findChunk({0, 0, 0}), nullptr);
+    EXPECT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Sand}));
     EXPECT_EQ(world.getBlock({0, 0, 0}).type, BlockType::Sand);
     EXPECT_FALSE(manager.takeNextMeshTask());
     EXPECT_EQ(manager.dirtyMeshCount(), 0u);
@@ -161,7 +163,7 @@ TEST(ClientChunkManagerTest, RenderedCoreChunksStillWaitForMeshes) {
     VoxelWorld world;
     ClientChunkManager manager(world);
     manager.setCoreChunks({{0, 0, 0}});
-    ASSERT_TRUE(manager.upsert({0, 0, 0}, 1, ChunkData{BlockType::Stone}));
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Stone}));
     EXPECT_FALSE(manager.areCoreChunksReady());
     std::optional<ClientChunkManager::MeshTask> task;
     ASSERT_NO_FATAL_FAILURE(pumpUntil([&] { task = manager.takeNextMeshTask(); }, [&] { return task.has_value(); }));
@@ -170,6 +172,110 @@ TEST(ClientChunkManagerTest, RenderedCoreChunksStillWaitForMeshes) {
     ASSERT_FALSE(mesh.vertices.empty());
     EXPECT_EQ(manager.completeMeshTask(*task, mesh), ClientChunkManager::MeshTaskResult::Accepted);
     EXPECT_TRUE(manager.areCoreChunksReady());
+}
+
+TEST_F(ChunkFadeTest, BlockUpdatesPromoteDeduplicateAndInvalidateRunningMesh) {
+    VoxelWorld world;
+    ClientChunkManager manager(world);
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{}));
+    ASSERT_TRUE(manager.upsert({3, 0, 0}, ChunkData{}));
+    EXPECT_FALSE(manager.takeNextMeshTask());
+    ASSERT_TRUE(manager.updateBlock({50, 2, 2}, BlockData{BlockType::Stone}));
+    EXPECT_FALSE(manager.updateBlock({50, 2, 2}, BlockData{BlockType::Stone}));
+    EXPECT_EQ(manager.dirtyMeshCount(), 2u);
+    const auto stale = manager.takeNextMeshTask();
+    ASSERT_TRUE(stale);
+    EXPECT_EQ(stale->chunkPos, glm::ivec3(3, 0, 0));
+    ChunkMesh staleMesh;
+    buildChunkMesh(world, stale->chunkPos, staleMesh);
+    ASSERT_TRUE(manager.updateBlock({50, 2, 2}, BlockData{}));
+    ASSERT_TRUE(manager.upsert({3, 0, 0}, ChunkData{BlockType::Sand}));
+    EXPECT_EQ(manager.completeMeshTask(*stale, staleMesh), ClientChunkManager::MeshTaskResult::Discarded);
+    const auto latest = manager.takeNextMeshTask();
+    ASSERT_TRUE(latest);
+    EXPECT_EQ(latest->chunkPos, glm::ivec3(3, 0, 0));
+    EXPECT_NE(latest->generation, stale->generation);
+    ChunkMesh latestMesh;
+    buildChunkMesh(world, latest->chunkPos, latestMesh);
+    EXPECT_EQ(manager.completeMeshTask(*latest, latestMesh), ClientChunkManager::MeshTaskResult::Accepted);
+    EXPECT_EQ(manager.dirtyMeshCount(), 1u);
+}
+
+TEST_F(ChunkFadeTest, NewDirtyWorkDoesNotInheritBuildingOrReadyPriority) {
+    for (bool finishFirst : {false, true}) {
+        SCOPED_TRACE(finishFirst);
+        VoxelWorld world;
+        ClientChunkManager manager(world);
+        ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{}));
+        ASSERT_TRUE(manager.upsert({3, 0, 0}, ChunkData{}));
+        ASSERT_TRUE(manager.updateBlock({2, 2, 2}, BlockData{BlockType::Stone}));
+        const auto urgent = manager.takeNextMeshTask();
+        ASSERT_TRUE(urgent);
+        ASSERT_EQ(urgent->chunkPos, glm::ivec3(0, 0, 0));
+        ChunkMesh mesh;
+        buildChunkMesh(world, urgent->chunkPos, mesh);
+        if (finishFirst) EXPECT_EQ(manager.completeMeshTask(*urgent, mesh), ClientChunkManager::MeshTaskResult::Accepted);
+        ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{BlockType::Sand}));
+        if (!finishFirst) EXPECT_EQ(manager.completeMeshTask(*urgent, mesh), ClientChunkManager::MeshTaskResult::Discarded);
+
+        std::optional<ClientChunkManager::MeshTask> next;
+        ASSERT_NO_FATAL_FAILURE(pumpUntil([&] { next = manager.takeNextMeshTask(); }, [&] { return next.has_value(); }));
+        EXPECT_EQ(next->chunkPos, glm::ivec3(3, 0, 0));
+        buildChunkMesh(world, next->chunkPos, mesh);
+        EXPECT_EQ(manager.completeMeshTask(*next, mesh), ClientChunkManager::MeshTaskResult::Accepted);
+        ASSERT_NO_FATAL_FAILURE(completeNextMesh(manager, world));
+        EXPECT_EQ(manager.dirtyMeshCount(), 0u);
+    }
+}
+
+TEST_F(ChunkFadeTest, FailedUrgentUploadRetriesBehindOrdinaryWork) {
+    VoxelWorld world;
+    ClientChunkManager manager(world);
+    ASSERT_TRUE(manager.upsert({0, 0, 0}, ChunkData{}));
+    ASSERT_TRUE(manager.upsert({3, 0, 0}, ChunkData{}));
+    ASSERT_TRUE(manager.updateBlock({2, 2, 2}, BlockData{BlockType::Stone}));
+    const auto urgent = manager.takeNextMeshTask();
+    ASSERT_TRUE(urgent);
+    ASSERT_EQ(urgent->chunkPos, glm::ivec3(0, 0, 0));
+    ChunkMesh rejected;
+    rejected.vertices.resize(kMaxChunkMeshVertices + 4);
+    EXPECT_EQ(manager.completeMeshTask(*urgent, rejected), ClientChunkManager::MeshTaskResult::Exhausted);
+    EXPECT_EQ(manager.dirtyMeshCount(), 2u);
+    std::optional<ClientChunkManager::MeshTask> next;
+    ASSERT_NO_FATAL_FAILURE(pumpUntil([&] { next = manager.takeNextMeshTask(); }, [&] { return next.has_value(); }));
+    EXPECT_EQ(next->chunkPos, glm::ivec3(3, 0, 0));
+    ChunkMesh mesh;
+    buildChunkMesh(world, next->chunkPos, mesh);
+    EXPECT_EQ(manager.completeMeshTask(*next, mesh), ClientChunkManager::MeshTaskResult::Accepted);
+    next.reset();
+    ASSERT_NO_FATAL_FAILURE(pumpUntil([&] { next = manager.takeNextMeshTask(); }, [&] { return next.has_value(); }));
+    EXPECT_EQ(next->chunkPos, urgent->chunkPos);
+    buildChunkMesh(world, next->chunkPos, mesh);
+    EXPECT_EQ(manager.completeMeshTask(*next, mesh), ClientChunkManager::MeshTaskResult::Accepted);
+    EXPECT_EQ(manager.dirtyMeshCount(), 0u);
+}
+
+TEST_F(ChunkFadeTest, CornerEditUrgentlyRebuildsOnlyFaceNeighborsAndUnloadDiscardsTask) {
+    VoxelWorld world;
+    ClientChunkManager manager(world);
+    const std::vector<glm::ivec3> positions{{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}};
+    for (auto pos : positions) ASSERT_TRUE(manager.upsert(pos, ChunkData{}));
+    ASSERT_TRUE(manager.updateBlock({15, 15, 15}, BlockData{BlockType::Stone}));
+    for (size_t i = 0; i < 4; ++i) {
+        const auto task = manager.takeNextMeshTask();
+        ASSERT_TRUE(task);
+        EXPECT_EQ(task->chunkPos, positions[i]);
+        ChunkMesh mesh;
+        buildChunkMesh(world, task->chunkPos, mesh);
+        if (i == 3) {
+            ASSERT_TRUE(manager.unload(task->chunkPos));
+            EXPECT_EQ(manager.completeMeshTask(*task, mesh), ClientChunkManager::MeshTaskResult::Discarded);
+        } else {
+            EXPECT_EQ(manager.completeMeshTask(*task, mesh), ClientChunkManager::MeshTaskResult::Accepted);
+        }
+    }
+    EXPECT_FALSE(manager.updateBlock({15, 15, 16}, BlockData{BlockType::Stone}));
+    EXPECT_EQ(world.findChunk({0, 0, 1}), nullptr);
 }
 
 }  // namespace

@@ -22,7 +22,6 @@ struct NameComponent {
 struct TransformComponent {
     glm::vec3 position{0.0f};
     glm::vec3 rotation{0.0f};
-    glm::vec3 scale{1.0f};
 };
 
 struct PhysicsComponent {
@@ -40,12 +39,6 @@ struct BoxColliderComponent {
     glm::vec3 size{1.0f};
 };
 
-struct ControllerInputComponent {
-    glm::vec3 move{0.0f};
-    bool jump = false;
-    bool sprint = false;
-};
-
 enum class EntityType : uint8_t {
     Actor,
     Player,
@@ -57,6 +50,15 @@ enum class PlayerMode : uint8_t {
     Survival,
     Spectator,
     Count,
+};
+
+struct ControllerInputComponent {
+    glm::vec3 move{0.0f};
+    bool jump = false;
+    bool sprint = false;
+    bool breakBlock = false;
+    bool placeBlock = false;
+    PlayerMode playerMode = PlayerMode::Survival;
 };
 
 struct PlayerComponent {
@@ -91,7 +93,6 @@ struct InterpolationSample {
     glm::vec3 position{0.0f};
     glm::vec3 rotation{0.0f};
     glm::vec3 velocity{0.0f};
-    PlayerMode playerMode = PlayerMode::Survival;
     double time = 0.0;
 };
 

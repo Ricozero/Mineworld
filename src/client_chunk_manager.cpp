@@ -44,8 +44,8 @@ bool ClientChunkManager::areCoreChunksReady() const {
     return true;
 }
 
-bool ClientChunkManager::upsert(glm::ivec3 chunkPos, uint32_t revision, ChunkData&& data) {
-    if (!world_.loadChunk(chunkPos, revision, std::move(data))) {
+bool ClientChunkManager::upsert(glm::ivec3 chunkPos, ChunkData&& data) {
+    if (!world_.loadChunk(chunkPos, std::move(data))) {
         return false;
     }
     if (!meshingEnabled_) {
@@ -59,19 +59,14 @@ bool ClientChunkManager::upsert(glm::ivec3 chunkPos, uint32_t revision, ChunkDat
         renderChunks_.push_back(DrawableChunk{chunkPos});
         ++layoutRevision_;
     }
-    scheduleMeshRebuild(chunkPos);
+    scheduleMeshRebuild(chunkPos, MeshPriority::ChunkUpdate);
     for (const glm::ivec3& offset : kChunkFaceOffsets) {
-        scheduleMeshRebuild(chunkPos + offset);
+        scheduleMeshRebuild(chunkPos + offset, MeshPriority::ChunkUpdate);
     }
     return true;
 }
 
-bool ClientChunkManager::unload(glm::ivec3 chunkPos, uint32_t revision) {
-    const Chunk* chunk = world_.findChunk(chunkPos);
-    if (chunk != nullptr && revision < chunk->getRevision()) {
-        return false;
-    }
-
+bool ClientChunkManager::unload(glm::ivec3 chunkPos) {
     auto entryIt = entries_.find(chunkPos);
     if (entryIt != entries_.end()) {
         if (entryIt->second.meshState == MeshState::Dirty) {
@@ -95,25 +90,42 @@ bool ClientChunkManager::unload(glm::ivec3 chunkPos, uint32_t revision) {
     coreChunks_.erase(chunkPos);
 
     for (const glm::ivec3& offset : kChunkFaceOffsets) {
-        scheduleMeshRebuild(chunkPos + offset);
+        scheduleMeshRebuild(chunkPos + offset, MeshPriority::ChunkUpdate);
+    }
+    return true;
+}
+
+bool ClientChunkManager::updateBlock(glm::ivec3 blockPos, BlockData block) {
+    if (!world_.setBlock(blockPos, block)) return false;
+    if (!meshingEnabled_) return true;
+    const glm::ivec3 chunkPos = ChunkLayout::blockToChunk(blockPos);
+    const glm::ivec3 localPos = ChunkLayout::worldToLocal(blockPos);
+    scheduleMeshRebuild(chunkPos, MeshPriority::BlockUpdate);
+    for (int axis = 0; axis < 3; ++axis) {
+        glm::ivec3 offset{0};
+        if (localPos[axis] == 0) offset[axis] = -1;
+        else if (localPos[axis] == ChunkLayout::kSize - 1) offset[axis] = 1;
+        else continue;
+        scheduleMeshRebuild(chunkPos + offset, MeshPriority::BlockUpdate);
     }
     return true;
 }
 
 std::optional<ClientChunkManager::MeshTask> ClientChunkManager::takeNextMeshTask() {
-    if (meshQueue_.empty()) {
-        return std::nullopt;
-    }
+    for (MeshQueue& queue : meshQueues_) {
+        if (queue.empty()) continue;
 
-    const glm::ivec3 chunkPos = meshQueue_.front();
-    Entry& entry = entries_.find(chunkPos)->second;
-    if (Clock::now() - entry.dirtyTime < kMeshRebuildDelay) {
-        return std::nullopt;
-    }
+        const glm::ivec3 chunkPos = queue.front();
+        Entry& entry = entries_.find(chunkPos)->second;
+        if (entry.priority == MeshPriority::ChunkUpdate && Clock::now() - entry.dirtyTime < kMeshRebuildDelay) {
+            return std::nullopt;
+        }
 
-    removeFromMeshQueue(entry);
-    entry.meshState = MeshState::Building;
-    return MeshTask{chunkPos, entry.meshGeneration};
+        removeFromMeshQueue(entry);
+        entry.meshState = MeshState::Building;
+        return MeshTask{chunkPos, entry.meshGeneration};
+    }
+    return std::nullopt;
 }
 
 ClientChunkManager::MeshTaskResult ClientChunkManager::completeMeshTask(const MeshTask& task, const ChunkMesh& mesh) {
@@ -127,13 +139,13 @@ ClientChunkManager::MeshTaskResult ClientChunkManager::completeMeshTask(const Me
         return MeshTaskResult::Discarded;
     }
     if (world_.findChunk(task.chunkPos) == nullptr) {
-        markDirty(task.chunkPos, entry);
+        markDirty(task.chunkPos, entry, MeshPriority::ChunkUpdate);
         return MeshTaskResult::Discarded;
     }
 
     ChunkMeshSlot newSlot;
     if (!meshPool_.upload(mesh.vertices, newSlot)) {
-        markDirty(task.chunkPos, entry);
+        markDirty(task.chunkPos, entry, MeshPriority::ChunkUpdate);
         return MeshTaskResult::Exhausted;
     }
 
@@ -160,7 +172,7 @@ ClientChunkManager::MeshTaskResult ClientChunkManager::completeMeshTask(const Me
     return MeshTaskResult::Accepted;
 }
 
-void ClientChunkManager::scheduleMeshRebuild(glm::ivec3 chunkPos) {
+void ClientChunkManager::scheduleMeshRebuild(glm::ivec3 chunkPos, MeshPriority priority) {
     auto it = entries_.find(chunkPos);
     if (it == entries_.end() || world_.findChunk(chunkPos) == nullptr) {
         return;
@@ -168,23 +180,31 @@ void ClientChunkManager::scheduleMeshRebuild(glm::ivec3 chunkPos) {
 
     Entry& entry = it->second;
     entry.meshGeneration = nextMeshGeneration_++;
-    markDirty(chunkPos, entry);
+    markDirty(chunkPos, entry, priority);
 }
 
-void ClientChunkManager::markDirty(glm::ivec3 chunkPos, Entry& entry) {
+void ClientChunkManager::markDirty(glm::ivec3 chunkPos, Entry& entry, MeshPriority priority) {
+    assert(!entry.inMeshQueue || entry.meshState == MeshState::Dirty);
+    if (!entry.inMeshQueue) {
+        entry.priority = priority;
+    } else if (priority < entry.priority) {
+        removeFromMeshQueue(entry);
+        entry.priority = priority;
+    }
     entry.dirtyTime = Clock::now();
     entry.meshState = MeshState::Dirty;
+    MeshQueue& queue = meshQueues_[static_cast<size_t>(entry.priority)];
     if (entry.inMeshQueue) {
-        meshQueue_.splice(meshQueue_.end(), meshQueue_, entry.meshQueueIt);
+        if (entry.priority == MeshPriority::ChunkUpdate) queue.splice(queue.end(), queue, entry.meshQueueIt);
     } else {
-        meshQueue_.push_back(chunkPos);
-        entry.meshQueueIt = std::prev(meshQueue_.end());
+        queue.push_back(chunkPos);
+        entry.meshQueueIt = std::prev(queue.end());
         entry.inMeshQueue = true;
     }
 }
 
 void ClientChunkManager::removeFromMeshQueue(Entry& entry) {
     assert(entry.inMeshQueue);
-    meshQueue_.erase(entry.meshQueueIt);
+    meshQueues_[static_cast<size_t>(entry.priority)].erase(entry.meshQueueIt);
     entry.inMeshQueue = false;
 }

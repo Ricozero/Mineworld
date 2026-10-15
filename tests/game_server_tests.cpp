@@ -103,7 +103,7 @@ TEST_P(SpawnHeightTest, UsesHighestBlockTopAndColumnCenterOrZeroForEmptyColumn) 
                 }
             }
         }
-        ASSERT_TRUE(probe->terrain->loadChunk({0, chunkY, 0}, 2, std::move(data)));
+        ASSERT_TRUE(probe->terrain->loadChunk({0, chunkY, 0}, std::move(data)));
     }
     wire->connect(1);
     server.update(0.0f);
@@ -183,7 +183,6 @@ TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     wire->receive(1, serializeClientReady());
     input.sequence = 2;
     input.position = {2000.0f, 128.0f, 0.0f};
-    input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
     wire->sent.clear();
     server.update(0.0f);
@@ -338,7 +337,6 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     ASSERT_NE(probe->world, nullptr);
     constexpr ActorId kActorId = 10000;
     const auto entity = probe->world->createRobot(kActorId, "retained", {64.0f, 128.0f, 0.0f});
-    probe->world->registry().get<TransformComponent>(entity).scale = glm::vec3(2.0f);
     wire->receive(1, serializeClientReady());
     NetClientInput input;
     input.sequence = 1;
@@ -376,7 +374,6 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     EXPECT_NE(probe->terrain->findChunk({4, 8, 0}), nullptr);
     EXPECT_FALSE(probe->world->registry().all_of<RobotComponent>(retained));
     EXPECT_EQ(probe->world->registry().get<NameComponent>(retained).name, "retained");
-    EXPECT_EQ(probe->world->registry().get<TransformComponent>(retained).scale, glm::vec3(2.0f));
     EXPECT_EQ(probe->world->registry().get<TransformComponent>(retained).position, glm::vec3(64.0f, 128.0f, 0.0f));
 }
 
@@ -465,6 +462,186 @@ TEST_F(GameServerNetworkTest, ChatBroadcastsToEverySessionAndCommandsReplyOnlyTo
         }
     }
     EXPECT_EQ(failures, 3u);
+}
+
+class BlockEditServerTest : public GameTest {
+protected:
+    void SetUp() override {
+        ASSERT_NO_FATAL_FAILURE(GameTest::SetUp());
+        auto transport = std::make_unique<FakeServer>();
+        wire = transport.get();
+        server = std::make_unique<GameServer>(std::move(transport));
+        auto system = std::make_unique<ActorWorldProbe>();
+        probe = system.get();
+        server->registerSystem(std::move(system));
+        ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(*server));
+        for (uint32_t id = 1; id <= 3; ++id) wire->connect(id);
+        server->update(0.0f);
+        for (uint32_t id = 1; id <= 3; ++id) wire->receive(id, serializeClientReady());
+        pose(1, {2.5f, 129.0f, 2.5f});
+        pose(2, {2.5f, 129.0f, 6.5f});
+        pose(3, {512.5f, 129.0f, 2.5f});
+        for (int i = 0; i < 10; ++i) server->update(0.0f);
+        ASSERT_TRUE(probe->terrain->loadChunk({0, 8, 0}, ChunkData{}));
+        ASSERT_TRUE(probe->terrain->setBlock({5, 130, 2}, BlockData{BlockType::Dirt}));
+        wire->sent.clear();
+    }
+
+    void pose(uint32_t id, glm::vec3 position, float yaw = 0.0f, PlayerMode mode = PlayerMode::Survival) {
+        NetClientInput input;
+        input.sequence = ++sequences[id];
+        input.position = position;
+        input.yaw = yaw;
+        input.playerMode = mode;
+        wire->receive(id, serializeClientInput(input));
+    }
+
+    std::vector<NetBlockUpdate> updates(uint32_t id) const {
+        std::vector<NetBlockUpdate> result;
+        for (const auto& event : wire->sent) {
+            NetBlockUpdate update;
+            if (event.sessionId == id && deserializeBlockUpdate(event.payload, update)) result.push_back(update);
+        }
+        return result;
+    }
+
+    void edit(glm::ivec3 pos, BlockEditAction action, BlockData block = {}) {
+        wire->receive(1, serializeBlockEdit({pos, action, block}));
+        server->update(0.0f);
+    }
+
+    std::unique_ptr<GameServer> server;
+    FakeServer* wire = nullptr;
+    ActorWorldProbe* probe = nullptr;
+    std::unordered_map<uint32_t, uint32_t> sequences;
+};
+
+TEST_F(BlockEditServerTest, SuccessEchoesAuthorityToSenderAndOnlySubscribedPeers) {
+    edit({5, 130, 2}, BlockEditAction::Break);
+    EXPECT_EQ(probe->terrain->getBlock({5, 130, 2}), BlockData{});
+    ASSERT_EQ(updates(1).size(), 1u);
+    ASSERT_EQ(updates(2).size(), 1u);
+    EXPECT_EQ(updates(1)[0].block, BlockData{});
+    EXPECT_EQ(updates(2)[0].blockPos, glm::ivec3(5, 130, 2));
+    EXPECT_TRUE(updates(3).empty());
+    ASSERT_TRUE(probe->terrain->setBlock({5, 130, 2}, BlockData{BlockType::Dirt}));
+    wire->sent.clear();
+    edit({4, 130, 2}, BlockEditAction::Place, BlockData{BlockType::Stone});
+    EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{BlockType::Stone});
+    ASSERT_EQ(updates(1).size(), 1u);
+    EXPECT_EQ(updates(1)[0].block, BlockData{BlockType::Stone});
+    EXPECT_EQ(updates(2).size(), 1u);
+    EXPECT_TRUE(updates(3).empty());
+}
+
+TEST_F(BlockEditServerTest, RejectedReachOcclusionCollisionModeAndUnknownOnlyCorrectSender) {
+    const auto checkReject = [&](glm::ivec3 pos, BlockEditAction action, BlockData requested, BlockData authority) {
+        wire->sent.clear();
+        edit(pos, action, requested);
+        EXPECT_EQ(probe->terrain->getBlock(pos), authority);
+        const auto correction = updates(1);
+        ASSERT_EQ(correction.size(), 1u);
+        EXPECT_EQ(correction[0].blockPos, pos);
+        EXPECT_EQ(correction[0].block, authority);
+        EXPECT_TRUE(updates(2).empty());
+        EXPECT_TRUE(updates(3).empty());
+    };
+    ASSERT_TRUE(probe->terrain->setBlock({6, 130, 2}, BlockData{BlockType::Wood}));
+    checkReject({6, 130, 2}, BlockEditAction::Break, {}, {BlockType::Wood});
+    ASSERT_TRUE(probe->terrain->setBlock({12, 130, 2}, BlockData{BlockType::Wood}));
+    checkReject({12, 130, 2}, BlockEditAction::Break, {}, {BlockType::Wood});
+    pose(2, {4.5f, 129.0f, 2.5f});
+    server->update(0.0f);
+    checkReject({4, 130, 2}, BlockEditAction::Place, {BlockType::Stone}, {});
+    pose(2, {2.5f, 129.0f, 6.5f});
+    pose(1, {4.5f, 129.0f, 2.5f});
+    server->update(0.0f);
+    checkReject({4, 130, 2}, BlockEditAction::Place, {BlockType::Stone}, {});
+    pose(1, {2.5f, 129.0f, 2.5f}, 0, PlayerMode::Spectator);
+    server->update(0.0f);
+    checkReject({5, 130, 2}, BlockEditAction::Break, {}, {BlockType::Dirt});
+    pose(1, {2.5f, 129.0f, 2.5f}, 0, PlayerMode::Survival);
+    server->update(0.0f);
+    checkReject({4, 130, 2}, BlockEditAction::Place, {}, {});
+    checkReject({16000, 130, 2}, BlockEditAction::Break, {}, {});
+    EXPECT_EQ(probe->terrain->findChunk({1000, 8, 0}), nullptr);
+}
+
+TEST_F(BlockEditServerTest, ConsecutiveEditsRetryInOrderBeforeNewFullSnapshots) {
+    ASSERT_TRUE(probe->terrain->setBlock({6, 130, 2}, BlockData{BlockType::Wood}));
+    wire->rejectedType = Payload::BlockUpdate;
+    wire->receive(1, serializeBlockEdit({{5, 130, 2}, BlockEditAction::Break, {}}));
+    wire->receive(1, serializeBlockEdit({{5, 130, 2}, BlockEditAction::Place, {BlockType::Stone}}));
+    server->update(0.0f);
+    EXPECT_EQ(probe->terrain->getBlock({5, 130, 2}), BlockData{BlockType::Stone});
+    EXPECT_TRUE(updates(1).empty());
+    pose(1, {18.5f, 129.0f, 2.5f});
+    server->update(0.0f);
+    wire->rejectedType = Payload::NONE;
+    wire->sent.clear();
+    server->update(0.0f);
+    const auto senderUpdates = updates(1);
+    ASSERT_EQ(senderUpdates.size(), 2u);
+    EXPECT_EQ(senderUpdates[0].block, BlockData{});
+    EXPECT_EQ(senderUpdates[1].block, BlockData{BlockType::Stone});
+    const auto peerUpdates = updates(2);
+    ASSERT_EQ(peerUpdates.size(), 2u);
+    EXPECT_EQ(peerUpdates[0].block, BlockData{});
+    EXPECT_EQ(peerUpdates[1].block, BlockData{BlockType::Stone});
+    bool snapshotSeen = false;
+    for (const auto& event : wire->sent) {
+        if (event.sessionId != 1) continue;
+        if (getPacketType(event.payload) == Payload::ChunkUpsertBatch) snapshotSeen = true;
+        if (getPacketType(event.payload) == Payload::BlockUpdate) EXPECT_FALSE(snapshotSeen);
+    }
+    EXPECT_TRUE(snapshotSeen);
+    wire->sent.clear();
+    server->update(0.0f);
+    EXPECT_TRUE(updates(1).empty());
+    EXPECT_TRUE(updates(2).empty());
+}
+
+TEST_F(BlockEditServerTest, NewSubscribersReceiveLatestSnapshotInsteadOfAnUnbasedDelta) {
+    wire->rejectedType = Payload::ChunkUpsertBatch;
+    wire->connect(4);
+    server->update(0.0f);
+    wire->receive(4, serializeClientReady());
+    pose(4, {2.5f, 129.0f, 6.5f});
+    server->update(0.0f);
+    wire->sent.clear();
+    edit({5, 130, 2}, BlockEditAction::Break);
+    EXPECT_TRUE(updates(4).empty());
+    wire->rejectedType = Payload::NONE;
+    wire->sent.clear();
+    server->update(0.0f);
+    bool found = false;
+    for (const auto& event : wire->sent) {
+        if (event.sessionId != 4) continue;
+        std::vector<NetDecodedChunkUpsert> chunks;
+        if (!deserializeChunkUpsertBatch(event.payload, chunks)) continue;
+        for (const auto& chunk : chunks) {
+            if (chunk.chunkPos != glm::ivec3(0, 8, 0)) continue;
+            found = true;
+            EXPECT_EQ(chunk.blocks.get(ChunkLayout::blockIndex({5, 2, 2})), BlockData{});
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
+TEST_F(BlockEditServerTest, LoadingSubscriberReceivesChangesAfterItsSnapshotWasSent) {
+    wire->connect(4);
+    server->update(0.0f);
+    NetServerHello hello;
+    for (const auto& event : wire->sent) {
+        if (event.sessionId == 4) deserializeServerHello(event.payload, hello);
+    }
+    ASSERT_NE(hello.actorId, 0u);
+    probe->world->registry().get<TransformComponent>(probe->world->getEntity(hello.actorId)).position = {2.5f, 129.0f, 6.5f};
+    for (int i = 0; i < 10; ++i) server->update(0.0f);
+    wire->sent.clear();
+    edit({5, 130, 2}, BlockEditAction::Break);
+    ASSERT_EQ(updates(4).size(), 1u);
+    EXPECT_EQ(updates(4)[0].block, BlockData{});
 }
 
 }  // namespace

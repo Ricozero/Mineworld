@@ -17,7 +17,7 @@ public:
     void connect(const Endpoint&) override { connected_ = true; }
     bool isConnected() const override { return connected_; }
     bool send(std::span<const uint8_t> packet) override {
-        if (!connected_) return false;
+        if (!connected_ || getPacketType(packet) == rejectedType) return false;
         sent.emplace_back(packet.begin(), packet.end());
         return true;
     }
@@ -35,6 +35,7 @@ public:
     }
 
     std::vector<std::vector<uint8_t>> sent;
+    Payload rejectedType = Payload::NONE;
 
 private:
     bool connected_ = true;
@@ -64,7 +65,7 @@ protected:
     void loadCoreChunks(const NetServerHello& hello) {
         std::vector<NetChunkUpsert> chunks;
         for (const auto pos : hello.coreChunks) {
-            chunks.push_back({pos, Chunk(pos).getEncodedSnapshot()});
+            chunks.push_back({pos, Chunk(pos).getEncodedData()});
         }
         clientWire_->receive(serializeChunkUpsertBatch(chunks, builder_));
         client_->update(0.0f);
@@ -95,19 +96,20 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
     hello.actorId = 1;
     hello.position = {1.0f, 2.0f, 3.0f};
     hello.coreChunks = {{0, 0, 0}, {1, 0, 0}};
+    hello.playerMode = PlayerMode::Spectator;
     ASSERT_NO_FATAL_FAILURE(beginSession(hello));
     ASSERT_EQ(clientWire_->sent.size(), 1u);
     EXPECT_EQ(getPacketType(clientWire_->sent.front()), Payload::ClientHello);
 
     Chunk first(hello.coreChunks.front());
-    first.applyData(1, ChunkData{BlockType::Stone});
-    const std::vector<NetChunkUpsert> partial{{hello.coreChunks.front(), first.getEncodedSnapshot()}};
+    first.applyData(ChunkData{BlockType::Stone});
+    const std::vector<NetChunkUpsert> partial{{hello.coreChunks.front(), first.getEncodedData()}};
     clientWire_->receive(serializeChunkUpsertBatch(partial, builder_));
     client_->update(0.0f);
     EXPECT_EQ(client_->state(), GameClient::State::Loading);
     EXPECT_EQ(clientWire_->sent.size(), 1u);
 
-    const std::vector<NetChunkUpsert> remaining{{hello.coreChunks.back(), Chunk(hello.coreChunks.back()).getEncodedSnapshot()}};
+    const std::vector<NetChunkUpsert> remaining{{hello.coreChunks.back(), Chunk(hello.coreChunks.back()).getEncodedData()}};
     clientWire_->receive(serializeChunkUpsertBatch(remaining, builder_));
     client_->update(0.0f);
     ASSERT_TRUE(client_->isSessionReady());
@@ -117,6 +119,7 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
     NetClientInput input;
     ASSERT_TRUE(deserializeClientInput(clientWire_->sent.back(), input));
     EXPECT_EQ(input.position, hello.position);
+    EXPECT_EQ(input.playerMode, hello.playerMode);
     EXPECT_EQ(input.sequence, 1u);
     ASSERT_NE(clientProbe_->terrain, nullptr);
     EXPECT_EQ(clientProbe_->terrain->getBlock({0, 0, 0}).type, BlockType::Stone);
@@ -222,7 +225,7 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
     ASSERT_NO_FATAL_FAILURE(loadCoreChunks(clientHello));
     auto& clientWorld = *clientProbe_->world;
     const auto local = clientWorld.getEntity(hello.actorId);
-    const std::vector<NetChunkUnload> unloads{{clientHello.coreChunks.front(), 1}};
+    const std::vector<NetChunkUnload> unloads{{clientHello.coreChunks.front()}};
     clientWire_->receive(serializeChunkUnloadBatch(unloads, builder_));
     client_->update(0.0f);
     EXPECT_EQ(clientProbe_->terrain->findChunk(clientHello.coreChunks.front()), nullptr);
@@ -278,6 +281,117 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
     EXPECT_TRUE(clientWorld.registry().valid(local));
 }
 
+TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) {
+    auto transport = std::make_unique<FakeServer>();
+    auto* wire = transport.get();
+    GameServer server(std::move(transport));
+    auto system = std::make_unique<ActorWorldProbe>();
+    auto* serverProbe = system.get();
+    server.registerSystem(std::move(system));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
+    wire->connect(1);
+    server.update(0.0f);
+    NetServerHello hello;
+    ASSERT_TRUE(deserializeServerHello(wire->sent.front().payload, hello));
+    ASSERT_NO_FATAL_FAILURE(beginSession(hello));
+    ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
+    wire->receive(1, serializeClientReady());
+    server.update(0.0f);
+    auto& localRegistry = clientProbe_->world->registry();
+    const auto local = clientProbe_->world->getEntity(hello.actorId);
+    auto& serverRegistry = serverProbe->world->registry();
+    const auto remote = serverProbe->world->getEntity(hello.actorId);
+    auto& controller = localRegistry.get<ControllerInputComponent>(local);
+
+    server.update(1.0f / AppConfig::instance().ticksPerSecond);
+    NetEntitySnapshot delayedSnapshot;
+    ASSERT_TRUE(latestActorSnapshot(*wire, 1, delayedSnapshot));
+    controller.playerMode = PlayerMode::Spectator;
+    clientWire_->sent.clear();
+    clientWire_->rejectedType = Payload::ClientInput;
+    client_->update(0.0f);
+    receiveSnapshot(delayedSnapshot);
+    EXPECT_EQ(controller.playerMode, PlayerMode::Spectator);
+    EXPECT_TRUE(clientWire_->sent.empty());
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
+    clientWire_->rejectedType = Payload::NONE;
+    client_->update(0.0f);
+    EXPECT_EQ(controller.playerMode, PlayerMode::Spectator);
+    ASSERT_EQ(clientWire_->sent.size(), 1u);
+    NetClientInput input;
+    ASSERT_TRUE(deserializeClientInput(clientWire_->sent.back(), input));
+    EXPECT_EQ(input.playerMode, PlayerMode::Spectator);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
+    EXPECT_TRUE((localRegistry.all_of<PhysicsComponent, BoxColliderComponent>(local)));
+    EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Survival);
+
+    wire->receive(1, clientWire_->sent.back());
+    wire->receive(1, clientWire_->sent.back());
+    server.update(0.0f);
+    EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Spectator);
+    EXPECT_FALSE((serverRegistry.any_of<PhysicsComponent, BoxColliderComponent>(remote)));
+    EXPECT_FALSE(serverRegistry.get<MeshComponent>(remote).isVisible);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
+
+    client_->update(0.0f);
+    ASSERT_TRUE(deserializeClientInput(clientWire_->sent.back(), input));
+    EXPECT_EQ(input.playerMode, PlayerMode::Spectator);
+    wire->receive(1, clientWire_->sent.back());
+    server.update(0.0f);
+    EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Spectator);
+    const auto localPosition = hello.position + glm::vec3(0.25f, 0, 0);
+    localRegistry.get<TransformComponent>(local).position = localPosition;
+    server.update(1.0f / AppConfig::instance().ticksPerSecond);
+    NetEntitySnapshot snapshot;
+    ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
+    receiveSnapshot(snapshot);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Spectator);
+    EXPECT_FALSE((localRegistry.any_of<PhysicsComponent, BoxColliderComponent>(local)));
+    EXPECT_FALSE(localRegistry.get<MeshComponent>(local).isVisible);
+    EXPECT_EQ(localRegistry.get<TransformComponent>(local).position, localPosition);
+
+    controller.playerMode = PlayerMode::Survival;
+    client_->update(0.0f);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Spectator);
+    wire->receive(1, clientWire_->sent.back());
+    server.update(1.0f / AppConfig::instance().ticksPerSecond);
+    ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
+    receiveSnapshot(snapshot);
+    EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Survival);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
+    EXPECT_TRUE((localRegistry.all_of<PhysicsComponent, BoxColliderComponent>(local)));
+    EXPECT_TRUE(localRegistry.get<MeshComponent>(local).isVisible);
+    serverRegistry.get<PhysicsComponent>(remote).drag = 0.125f;
+    wire->receive(1, clientWire_->sent.back());
+    server.update(0.0f);
+    EXPECT_FLOAT_EQ(serverRegistry.get<PhysicsComponent>(remote).drag, 0.125f);
+}
+
+TEST_F(GameClientNetworkTest, InterpolationDoesNotRestoreAnOlderPlayerMode) {
+    NetServerHello hello;
+    hello.actorId = 1;
+    hello.sessionId = 7;
+    hello.coreChunks = {{0, 0, 0}};
+    ASSERT_NO_FATAL_FAILURE(beginSession(hello));
+    ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
+    NetEntitySnapshot snapshot{1, {{2, "remote"}}};
+    snapshot.actors[0].entityType = EntityType::Player;
+    receiveSnapshot(snapshot);
+    client_->update(0.04f);
+    snapshot.sequence = 2;
+    receiveSnapshot(snapshot);
+    client_->update(0.04f);
+    snapshot.sequence = 3;
+    snapshot.actors[0].playerMode = PlayerMode::Spectator;
+    receiveSnapshot(snapshot);
+    client_->update(0.04f);
+    auto& registry = clientProbe_->world->registry();
+    const auto remote = clientProbe_->world->getEntity(2);
+    EXPECT_EQ(registry.get<PlayerComponent>(remote).mode, PlayerMode::Spectator);
+    EXPECT_FALSE((registry.any_of<PhysicsComponent, BoxColliderComponent>(remote)));
+    EXPECT_FALSE(registry.get<MeshComponent>(remote).isVisible);
+}
+
 TEST_F(GameClientNetworkTest, HeadlessSubmitsChatAndCommandsAndConsumesResults) {
     client_->submitText("/help");
     auto message = client_->consumeMessage();
@@ -330,6 +444,30 @@ TEST_F(GameClientNetworkTest, HeadlessSubmitsChatAndCommandsAndConsumesResults) 
     message = client_->consumeMessage();
     ASSERT_TRUE(message);
     EXPECT_FALSE(std::get<CommandResponse>(*message).success);
+}
+
+TEST_F(GameClientNetworkTest, AppliesOrderedBlockAuthorityAndIgnoresUnloadedChunks) {
+    NetServerHello hello;
+    hello.sessionId = 7;
+    hello.actorId = 1;
+    hello.coreChunks = {{0, 0, 0}};
+    ASSERT_NO_FATAL_FAILURE(beginSession(hello));
+    ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
+    auto& world = *clientProbe_->terrain;
+    ASSERT_TRUE(world.setBlock({4, 2, 2}, BlockData{BlockType::Dirt}));
+    clientWire_->receive(serializeBlockUpdate({{4, 2, 2}, {BlockType::Stone}}));
+    clientWire_->receive(serializeBlockUpdate({{4, 2, 2}, {BlockType::Wood}}));
+    client_->update(0.0f);
+    EXPECT_EQ(world.getBlock({4, 2, 2}), BlockData{BlockType::Wood});
+    ASSERT_TRUE(world.setBlock({3, 2, 2}, BlockData{BlockType::Stone}));
+    clientWire_->receive(serializeBlockUpdate({{3, 2, 2}, {}}));
+    client_->update(0.0f);
+    EXPECT_EQ(world.getBlock({3, 2, 2}), BlockData{});
+    const std::vector<NetChunkUnload> unloads{{{0, 0, 0}}};
+    clientWire_->receive(serializeChunkUnloadBatch(unloads, builder_));
+    clientWire_->receive(serializeBlockUpdate({{3, 2, 2}, {BlockType::Stone}}));
+    client_->update(0.0f);
+    EXPECT_EQ(world.findChunk({0, 0, 0}), nullptr);
 }
 
 }  // namespace

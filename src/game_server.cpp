@@ -169,6 +169,7 @@ void GameServer::update(float deltaTime) {
             continue;
         }
         sendEntitySnapshot(session, deltaTime);
+        sendBlockUpdates(session);
         sendChunkUpdates(session);
         pendingChunkUpdateCount += session.pendingChunkUpdates.size();
     }
@@ -317,13 +318,14 @@ void GameServer::sendEntitySnapshot(Session& session, float deltaTime) {
 }
 
 void GameServer::sendChunkUpdates(Session& session) {
+    if (!session.pendingBlockUpdates.empty()) return;
     std::vector<glm::ivec3> coreUpserts;
     std::vector<glm::ivec3> upserts;
     std::vector<NetChunkUnload> unloads;
     for (auto it = session.pendingChunkUpdates.begin(); it != session.pendingChunkUpdates.end();) {
-        const auto& [pos, update] = *it;
-        if (update.operation == ChunkOperation::Unload) {
-            unloads.push_back(NetChunkUnload{pos, update.revision});
+        const auto& [pos, operation] = *it;
+        if (operation == ChunkOperation::Unload) {
+            unloads.push_back(NetChunkUnload{pos});
         } else if (!std::binary_search(session.cachedVisibleChunks.begin(), session.cachedVisibleChunks.end(), pos, chunkLess) || voxelWorld_.findChunk(pos) == nullptr) {
             it = session.pendingChunkUpdates.erase(it);
             continue;
@@ -362,13 +364,13 @@ void GameServer::sendChunkUpdates(Session& session) {
             for (size_t i = cursor; i < positions.size() && batch.size() < countLimit; ++i) {
                 const Chunk* chunk = voxelWorld_.findChunk(positions[i]);
                 assert(chunk != nullptr);
-                auto snapshot = chunk->getEncodedSnapshot();
-                const size_t entryBytes = snapshot->data.bytes.size() + kEstimatedEntryOverheadBytes;
+                auto data = chunk->getEncodedData();
+                const size_t entryBytes = data->bytes.size() + kEstimatedEntryOverheadBytes;
                 if (!batch.empty() && estimatedBytes + entryBytes > byteLimit) {
                     break;
                 }
                 estimatedBytes += entryBytes;
-                batch.push_back(NetChunkUpsert{positions[i], std::move(snapshot)});
+                batch.push_back(NetChunkUpsert{positions[i], std::move(data)});
             }
             auto payload = serializeChunkUpsertBatch(batch, session.chunkUpdateBuilder);
             while (batch.size() > 1 && (payload.empty() || payload.size() > byteLimit)) {
@@ -408,8 +410,16 @@ void GameServer::sendChunkUpdates(Session& session) {
     }
 }
 
+void GameServer::sendBlockUpdates(Session& session) {
+    while (!session.pendingBlockUpdates.empty()) {
+        if (!sendPacket(session.sessionId, serializeBlockUpdate(session.pendingBlockUpdates.front()))) return;
+        session.pendingBlockUpdates.pop_front();
+        MW_PROFILE_COUNTER("Server.BlockUpdatesOut", 1);
+    }
+}
+
 void GameServer::queueChunkUpdate(Session& session, const Chunk& chunk, ChunkOperation operation) {
-    session.pendingChunkUpdates[chunk.getPosition()] = PendingChunkUpdate{operation, operation == ChunkOperation::Unload ? chunk.getRevision() : 0};
+    session.pendingChunkUpdates[chunk.getPosition()] = operation;
 }
 
 void GameServer::updateChunks() {
@@ -497,7 +507,7 @@ void GameServer::processPendingUnloads(ServerChunkManager::TimePoint now) {
 
 bool GameServer::commitChunkLoad(glm::ivec3 chunkPos, ChunkData&& data, uint64_t generationId) {
     if (!ChunkLayout::isChunkInWorld(chunkPos) || voxelWorld_.findChunk(chunkPos) != nullptr ||
-        !voxelWorld_.loadChunk(chunkPos, ChunkGenerator::kInitialRevision, std::move(data))) {
+        !voxelWorld_.loadChunk(chunkPos, std::move(data))) {
         return false;
     }
     if (!chunkManager_.commitLoaded(chunkPos, generationId)) {
@@ -616,6 +626,12 @@ bool GameServer::onSessionPacket(uint32_t sessionId, const std::vector<uint8_t>&
             }
             return onChatRequest(sessionId, text);
         }
+        case Payload::BlockEdit: {
+            NetBlockEdit edit;
+            if (!deserializeBlockEdit(packet, edit)) return false;
+            onBlockEdit(sessionId, edit);
+            return true;
+        }
         default:
             logging::warn("Ignored unknown client packet from session {}", sessionId);
             return true;
@@ -705,7 +721,6 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
     if (!registry.valid(entity)) {
         return;
     }
-    actorWorld_.setPlayerMode(entity, input.playerMode);
     auto& transform = registry.get<TransformComponent>(entity);
     transform.position = input.position;
     transform.rotation.x = input.pitch;
@@ -713,7 +728,29 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
     if (auto* physics = registry.try_get<PhysicsComponent>(entity)) {
         physics->velocity = input.velocity;
     }
+    actorWorld_.setPlayerMode(entity, input.playerMode);
     sessionIt->second.lastProcessedInputSequence = input.sequence;
+}
+
+void GameServer::onBlockEdit(uint32_t sessionId, const NetBlockEdit& edit) {
+    auto it = sessions_.find(sessionId);
+    if (it == sessions_.end() || !it->second.ready) return;
+    Session& sender = it->second;
+    const auto target = blockEditTarget(voxelWorld_, actorWorld_.registry(), sender.actor, edit.action);
+    const bool valid = edit.action == BlockEditAction::Break ? edit.block == BlockData{} : edit.block.type != BlockType::Air;
+    const bool legal = valid && target && *target == edit.blockPos;
+    const bool changed = legal && voxelWorld_.setBlock(edit.blockPos, edit.block);
+    const NetBlockUpdate update{edit.blockPos, voxelWorld_.getBlock(edit.blockPos)};
+    sender.pendingBlockUpdates.push_back(update);
+    if (changed) {
+        const glm::ivec3 chunkPos = ChunkLayout::blockToChunk(edit.blockPos);
+        for (auto& [otherId, session] : sessions_) {
+            if (otherId == sessionId || !session.helloReceived || !std::binary_search(session.cachedVisibleChunks.begin(), session.cachedVisibleChunks.end(), chunkPos, chunkLess)) continue;
+            if (!session.pendingChunkUpdates.contains(chunkPos)) session.pendingBlockUpdates.push_back(update);
+        }
+    }
+    MW_PROFILE_COUNTER("Server.BlockEditsAccepted", legal ? 1 : 0);
+    MW_PROFILE_COUNTER("Server.BlockEditsRejected", legal ? 0 : 1);
 }
 
 CommandResponse GameServer::executeConsoleCommand(std::string_view text) {

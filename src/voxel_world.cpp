@@ -7,16 +7,16 @@ const Chunk* VoxelWorld::findChunk(glm::ivec3 chunkPos) const {
     return it == chunks_.end() ? nullptr : it->second.get();
 }
 
-bool VoxelWorld::loadChunk(glm::ivec3 chunkPos, uint32_t revision, ChunkData&& data) {
+bool VoxelWorld::loadChunk(glm::ivec3 chunkPos, ChunkData&& data) {
+    if (!ChunkLayout::isChunkInWorld(chunkPos)) return false;
     auto it = chunks_.find(chunkPos);
     if (it != chunks_.end()) {
-        return it->second->applyData(revision, std::move(data));
+        it->second->applyData(std::move(data));
+        return true;
     }
 
     auto chunk = std::make_unique<Chunk>(chunkPos);
-    if (!chunk->applyData(revision, std::move(data))) {
-        return false;
-    }
+    chunk->applyData(std::move(data));
     chunks_.emplace(chunkPos, std::move(chunk));
     return true;
 }
@@ -28,6 +28,12 @@ bool VoxelWorld::unloadChunk(glm::ivec3 chunkPos) {
     }
     chunks_.erase(it);
     return true;
+}
+
+bool VoxelWorld::setBlock(glm::ivec3 worldPos, BlockData block) {
+    if (!isValidBlock(block)) return false;
+    auto it = chunks_.find(ChunkLayout::blockToChunk(worldPos));
+    return it != chunks_.end() && it->second->setBlock(ChunkLayout::worldToLocal(worldPos), block);
 }
 
 BlockData VoxelWorld::getBlock(glm::ivec3 worldPos) const {

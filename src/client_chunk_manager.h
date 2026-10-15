@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -20,6 +21,12 @@ class VoxelWorld;
 
 class ClientChunkManager {
 public:
+    enum class MeshPriority : uint8_t {
+        BlockUpdate,
+        ChunkUpdate,
+        Count,
+    };
+
     struct MeshTask {
         glm::ivec3 chunkPos{0};
         uint64_t generation = 0;
@@ -37,8 +44,9 @@ public:
     void clearCoreChunks();
     bool areCoreChunksReady() const;
 
-    bool upsert(glm::ivec3 chunkPos, uint32_t revision, ChunkData&& data);
-    bool unload(glm::ivec3 chunkPos, uint32_t revision);
+    bool upsert(glm::ivec3 chunkPos, ChunkData&& data);
+    bool unload(glm::ivec3 chunkPos);
+    bool updateBlock(glm::ivec3 blockPos, BlockData block);
 
     std::optional<MeshTask> takeNextMeshTask();
     MeshTaskResult completeMeshTask(const MeshTask& task, const ChunkMesh& mesh);
@@ -49,7 +57,11 @@ public:
 
     uint16_t quadIndexBuffer() const { return meshPool_.quadIndexBuffer(); }
     size_t meshCount() const { return meshCount_; }
-    size_t dirtyMeshCount() const { return meshQueue_.size(); }
+    size_t dirtyMeshCount() const {
+        size_t count = 0;
+        for (const auto& queue : meshQueues_) count += queue.size();
+        return count;
+    }
     size_t meshBytesReserved() const { return meshPool_.reservedBytes(); }
     size_t meshBytesCommitted() const { return meshPool_.committedBytes(); }
     size_t meshBytesUsed() const { return meshPool_.usedBytes(); }
@@ -71,13 +83,14 @@ private:
         uint64_t meshGeneration = 0;
         bool hasMesh = false;
         bool inMeshQueue = false;
+        MeshPriority priority = MeshPriority::ChunkUpdate;
         MeshQueue::iterator meshQueueIt;
         uint32_t renderIndex = 0;
         ChunkMeshSlot slot;
     };
 
-    void scheduleMeshRebuild(glm::ivec3 chunkPos);
-    void markDirty(glm::ivec3 chunkPos, Entry& entry);
+    void scheduleMeshRebuild(glm::ivec3 chunkPos, MeshPriority priority);
+    void markDirty(glm::ivec3 chunkPos, Entry& entry, MeshPriority priority);
     void removeFromMeshQueue(Entry& entry);
 
     VoxelWorld& world_;
@@ -85,7 +98,7 @@ private:
     std::unordered_set<glm::ivec3> coreChunks_;
     std::unordered_map<glm::ivec3, Entry> entries_;
     std::vector<DrawableChunk> renderChunks_;
-    MeshQueue meshQueue_;
+    std::array<MeshQueue, static_cast<size_t>(MeshPriority::Count)> meshQueues_;
     ChunkMeshPool meshPool_;
     uint64_t layoutRevision_ = 0;
     uint64_t topologyRevision_ = 0;

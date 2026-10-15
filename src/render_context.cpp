@@ -43,7 +43,7 @@
 namespace {
 
 template <typename T>
-T cycleMode(T current) {
+constexpr T cycleMode(T current) {
     return static_cast<T>((static_cast<int>(current) + 1) % static_cast<int>(T::Count));
 }
 
@@ -578,10 +578,13 @@ void RenderContext::endFrame() {
     imguiFrameActive_ = false;
 }
 
-void RenderContext::processInput(glm::vec3& rotation, PlayerComponent& player, ControllerInputComponent& input) {
+void RenderContext::processInput(glm::vec3& rotation, PlayerMode mode, ControllerInputComponent& input) {
     input.move = glm::vec3(0.0f);
     input.jump = false;
     input.sprint = false;
+    input.breakBlock = false;
+    input.placeBlock = false;
+    const bool wasCaptured = mouseCaptured_;
     if (!window_ || !imguiFrameActive_ || !gameActive_ || !glfwGetWindowAttrib(window_, GLFW_FOCUSED)) return;
 
     ImGui::SetCurrentContext(imguiContext_);
@@ -618,10 +621,9 @@ void RenderContext::processInput(glm::vec3& rotation, PlayerComponent& player, C
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) cursorMode_ = cycleMode(cursorMode_);
     if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) showChunkBounds_ = !showChunkBounds_;
     if (mouseCaptured_ && ImGui::IsKeyPressed(ImGuiKey_F4, false)) {
-        player.mode = player.mode == PlayerMode::Spectator ? PlayerMode::Survival : PlayerMode::Spectator;
-        logging::info("Switched player mode to {}", player.mode == PlayerMode::Spectator ? "spectator" : "survival");
+        input.playerMode = cycleMode(input.playerMode);
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F5, false) && player.mode == PlayerMode::Survival) cameraViewMode_ = cycleMode(cameraViewMode_);
+    if (ImGui::IsKeyPressed(ImGuiKey_F5, false) && mode == PlayerMode::Survival) cameraViewMode_ = cycleMode(cameraViewMode_);
     if (!mouseCaptured_) return;
 
     double mouseX = 0.0;
@@ -641,6 +643,10 @@ void RenderContext::processInput(glm::vec3& rotation, PlayerComponent& player, C
     rotation.x = std::clamp(rotation.x - mouseDeltaY * kMouseSensitivity, -88.0f, 88.0f);
     cameraYaw_ = rotation.y;
     cameraPitch_ = rotation.x;
+    if (wasCaptured && mode == PlayerMode::Survival) {
+        input.breakBlock = ImGui::IsMouseClicked(ImGuiMouseButton_Left, false);
+        input.placeBlock = ImGui::IsMouseClicked(ImGuiMouseButton_Right, false) && !input.breakBlock;
+    }
 
     input.sprint = ImGui::IsKeyDown(ImGuiKey_LeftCtrl);
     if (ImGui::IsKeyDown(ImGuiKey_W)) input.move.x += 1.0f;
@@ -648,7 +654,7 @@ void RenderContext::processInput(glm::vec3& rotation, PlayerComponent& player, C
     if (ImGui::IsKeyDown(ImGuiKey_A)) input.move.z -= 1.0f;
     if (ImGui::IsKeyDown(ImGuiKey_D)) input.move.z += 1.0f;
     if (glm::dot(input.move, input.move) > 1.0f) input.move = glm::normalize(input.move);
-    if (player.mode == PlayerMode::Spectator) {
+    if (mode == PlayerMode::Spectator) {
         if (ImGui::IsKeyDown(ImGuiKey_Space)) input.move.y += 1.0f;
         if (ImGui::IsKeyDown(ImGuiKey_LeftShift)) input.move.y -= 1.0f;
     } else {
@@ -684,10 +690,9 @@ void RenderContext::setCamera(const glm::vec3& position, float yaw, float pitch,
         return;
     }
 
-    constexpr float kEyeHeight = 1.62f;
     constexpr float kCameraDistance = 4.0f;
     constexpr float kThirdPersonTargetHeight = 0.85f;
-    const glm::vec3 eyePosition = position + glm::vec3(0.0f, kEyeHeight, 0.0f);
+    const glm::vec3 eyePosition = position + glm::vec3(0.0f, kPlayerEyeHeight, 0.0f);
     const glm::vec3 thirdPersonTarget = position + glm::vec3(0.0f, kThirdPersonTargetHeight, 0.0f);
 
     switch (cameraViewMode_) {
@@ -758,7 +763,7 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
         if (profilerMode_ != ProfilerMode::Hidden) {
             renderProfilerOverlay();
         }
-        if (cursorMode_ != CursorMode::Hidden) {
+        if (cursorMode_ != CursorMode::Hidden && cameraViewMode_ == CameraViewMode::FirstPerson) {
             renderCursorOverlay();
         }
         if (inGameMenuOpen_) {
@@ -1001,7 +1006,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
     MW_PROFILE_GAUGE("Render.ChunksCulled", static_cast<double>(chunks.size()) - visibleIndices.size());
 
     {
-        MW_PROFILE_SCOPE("Render.World.SubmitChunkMesh");
+        MW_PROFILE_SCOPE("Render.World.ChunkMesh");
 
         const bgfx::IndexBufferHandle quadIndexBuffer{chunkManager.quadIndexBuffer()};
         if (bgfx::isValid(quadIndexBuffer)) {
@@ -1079,7 +1084,14 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
     }
 
     {
-        MW_PROFILE_SCOPE("Render.World.ChunkBounds");
+        MW_PROFILE_SCOPE("Render.World.Lines");
+
+        if (blockSelection_) {
+            MeshBuilder selectionMesh;
+            const glm::vec3 min = glm::vec3(blockSelection_->blockPos) - glm::vec3(0.002f);
+            addLineBox(selectionMesh, min, glm::vec3(blockSelection_->blockPos) + glm::vec3(1.002f), glm::vec3(1.0f));
+            submitLineBatch(selectionMesh, unlitShader_.program, kDepthLast);
+        }
 
         if (showChunkBounds_) {
             MeshBuilder lineBatch;

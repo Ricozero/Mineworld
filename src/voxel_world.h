@@ -12,9 +12,10 @@ class VoxelWorld {
 public:
     const Chunk* findChunk(glm::ivec3 chunkPos) const;
 
-    bool loadChunk(glm::ivec3 chunkPos, uint32_t revision, ChunkData&& data);
+    bool loadChunk(glm::ivec3 chunkPos, ChunkData&& data);
     bool unloadChunk(glm::ivec3 chunkPos);
 
+    bool setBlock(glm::ivec3 worldPos, BlockData block);
     BlockData getBlock(glm::ivec3 worldPos) const;
     BlockQueryResult queryBlock(glm::ivec3 worldPos) const;
 

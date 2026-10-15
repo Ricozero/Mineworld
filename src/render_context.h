@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "block_interaction.h"
 #include "entity.h"
 #include "input_history.h"
 #include "orientation.h"
@@ -51,12 +52,14 @@ public:
     void pollEvents();
     void beginFrame();
     void endFrame();
-    void processInput(glm::vec3& rotation, PlayerComponent& player, ControllerInputComponent& input);
+    void processInput(glm::vec3& rotation, PlayerMode mode, ControllerInputComponent& input);
     std::optional<std::string> consumeConsoleInput();
     void appendConsoleLine(std::string text, bool success = true);
     void setGameActive(bool active) { gameActive_ = active; }
     void setCamera(const glm::vec3& position, float yaw, float pitch, PlayerMode mode, uint32_t localSessionId);
     void render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller);
+    bool canSelectBlock() const { return mouseCaptured_ && !console_.open && !inGameMenuOpen_; }
+    void setBlockSelection(std::optional<BlockHit> selection) { blockSelection_ = selection; }
 
     // In-game menu
     void captureMouse();
@@ -130,6 +133,7 @@ private:
     bool hasMousePosition_ = false;
     bool mouseCaptured_ = false;
     bool gameActive_ = false;
+    std::optional<BlockHit> blockSelection_;
 
     // In-game console
     struct ConsoleState {
@@ -154,7 +158,7 @@ private:
     // Overlay & in-game menu state
     ProfilerMode profilerMode_ = ProfilerMode::Hidden;
     bool showChunkBounds_ = false;
-    CursorMode cursorMode_ = CursorMode::Hidden;
+    CursorMode cursorMode_ = CursorMode::Cross;
     bool inGameMenuOpen_ = false;
     InGameMenuAction pendingInGameMenuAction_ = InGameMenuAction::None;
 

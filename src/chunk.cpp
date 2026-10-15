@@ -5,11 +5,11 @@
 
 #include "log.h"
 
-std::shared_ptr<const EncodedChunkSnapshot> Chunk::getEncodedSnapshot() const {
-    if (!encodedSnapshot_) {
-        encodedSnapshot_ = std::make_shared<const EncodedChunkSnapshot>(EncodedChunkSnapshot{revision_, ChunkCodec::encode(data_)});
+std::shared_ptr<const EncodedChunkData> Chunk::getEncodedData() const {
+    if (!encodedData_) {
+        encodedData_ = std::make_shared<const EncodedChunkData>(ChunkCodec::encode(data_));
     }
-    return encodedSnapshot_;
+    return encodedData_;
 }
 
 BlockData Chunk::getBlock(glm::ivec3 localPos) const {
@@ -20,15 +20,16 @@ BlockData Chunk::getBlock(glm::ivec3 localPos) const {
     }
 }
 
-void Chunk::setBlock(glm::ivec3 localPos, BlockData blockData) {
+bool Chunk::setBlock(glm::ivec3 localPos, BlockData blockData) {
     if (ChunkLayout::isValidLocalPosition(localPos)) {
         if (data_.set(ChunkLayout::blockIndex(localPos), blockData)) {
-            ++revision_;
-            encodedSnapshot_.reset();
+            encodedData_.reset();
+            return true;
         }
     } else {
         logging::error("Attempted to set block at {}", glm::to_string(localToWorld(localPos)));
     }
+    return false;
 }
 
 void Chunk::clearBlock(glm::ivec3 localPos) {
@@ -39,12 +40,7 @@ void Chunk::clearBlock(glm::ivec3 localPos) {
     }
 }
 
-bool Chunk::applyData(uint32_t revision, ChunkData&& data) {
-    if (revision < revision_) {
-        return false;
-    }
-    revision_ = revision;
+void Chunk::applyData(ChunkData&& data) {
     data_ = std::move(data);
-    encodedSnapshot_.reset();
-    return true;
+    encodedData_.reset();
 }

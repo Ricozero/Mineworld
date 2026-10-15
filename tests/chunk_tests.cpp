@@ -196,29 +196,26 @@ TEST(ChunkCodecTest, RoundTripCorruptionAndCacheInvalidation) {
     ASSERT_FALSE(ChunkCodec::decode(ChunkCompression::None, 3, invalidBlock, unchanged)) << "accepted invalid block";
 
     Chunk chunk({0, 0, 0});
-    ASSERT_TRUE(chunk.applyData(1, patternedData(false))) << "initial apply failed";
-    const auto first = chunk.getEncodedSnapshot();
+    chunk.applyData(patternedData(false));
+    const auto first = chunk.getEncodedData();
     ASSERT_NE(first, nullptr);
-    ASSERT_EQ(first, chunk.getEncodedSnapshot()) << "cache not shared";
+    ASSERT_EQ(first, chunk.getEncodedData()) << "cache not shared";
     chunk.setBlock({0, 0, 0}, chunk.getBlock({0, 0, 0}));
-    ASSERT_EQ(first, chunk.getEncodedSnapshot()) << "no-op invalidated cache";
+    ASSERT_EQ(first, chunk.getEncodedData()) << "no-op invalidated cache";
     chunk.setBlock({0, 0, 0}, BlockData{BlockType::Water});
-    const auto changed = chunk.getEncodedSnapshot();
+    const auto changed = chunk.getEncodedData();
     ASSERT_NE(changed, nullptr);
     ASSERT_NE(changed, first) << "mutation cache mismatch";
-    ASSERT_EQ(changed->revision, 2) << "mutation cache mismatch";
-    ASSERT_EQ(first->revision, 1) << "mutation cache mismatch";
-    ASSERT_FALSE((chunk.applyData(1, ChunkData{}))) << "accepted stale revision";
-    ASSERT_EQ(changed, chunk.getEncodedSnapshot()) << "rejected apply invalidated cache";
-    ASSERT_TRUE((chunk.applyData(2, ChunkData{BlockType::Sand}))) << "equal revision apply failed";
-    ASSERT_NE(changed, chunk.getEncodedSnapshot()) << "equal revision did not invalidate cache";
+    chunk.applyData(ChunkData{BlockType::Sand});
+    ASSERT_NE(changed, chunk.getEncodedData()) << "data replacement did not invalidate cache";
+    const auto replaced = chunk.getEncodedData();
     chunk.clearBlock({0, 0, 0});
-    ASSERT_EQ(chunk.getEncodedSnapshot()->revision, 3) << "clearBlock did not invalidate cache";
+    ASSERT_NE(replaced, chunk.getEncodedData()) << "clearBlock did not invalidate cache";
     Chunk reloaded({0, 0, 0});
-    reloaded.applyData(1, ChunkData{BlockType::Water});
-    ASSERT_NE(first, reloaded.getEncodedSnapshot()) << "reloaded chunk reused old lifetime snapshot";
+    reloaded.applyData(ChunkData{BlockType::Water});
+    ASSERT_NE(first, reloaded.getEncodedData()) << "reloaded chunk reused old lifetime data";
     ChunkData oldDecoded;
-    ASSERT_TRUE(ChunkCodec::decode(first->data.compression, first->data.uncompressedSize, first->data.bytes, oldDecoded)) << "retained snapshot corrupted";
+    ASSERT_TRUE(ChunkCodec::decode(first->compression, first->uncompressedSize, first->bytes, oldDecoded)) << "retained data corrupted";
     ASSERT_NO_FATAL_FAILURE(sameBlocks(oldDecoded, patternedData(false)));
 }
 

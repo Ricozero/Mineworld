@@ -9,8 +9,9 @@ Mineworld 是一个使用 C++20 开发的多人在线体素游戏实验项目
 - 基于 EnTT 的玩家、机器人和物理实体
 - 基于 bgfx、GLFW 和 ImGui 的渲染及界面
 - 基于 Asio、UDP 和 KCP 的可靠网络通信
-- 使用 FlatBuffers 序列化握手、输入、命令、聊天、实体和区块数据
-- 游戏内聊天与调试命令、统一输入历史，以及专用服务器和无窗口客户端的命令行入口
+- 基于 FlatBuffers 的协议序列化、反序列化
+- 聊天、调试命令、输入历史
+- 选中方块、方块破坏、方块放置
 - 集成 Tracy 性能分析
 
 ## 构建
@@ -25,7 +26,11 @@ cmake --build build --config Debug
 
 可执行文件和运行配置生成到 `bin/`
 
-修改头文件或类布局后，如果编译链接成功，但出现崩溃/输入无反应等疑难问题，尝试编译时增加参数 `--clean-first`
+修改头文件或类布局后，如果编译链接成功，但出现崩溃/输入无反应等疑难问题，尝时使用：
+
+```console
+cmake --build build --config Debug --clean-first
+```
 
 ### 测试
 
@@ -63,6 +68,20 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
+- 玩法逻辑散乱
+  - 模式：生存，创造，旁观
+  - 人称视角：允许切换，允许切换，可以切换但无效果
+  - 能否选中方块：可以，可以，不可以
+  - 是否显示自己模型：是，是，否
+  - 他人是该模式时是否显示模型：是，是，否
+  - 准星：都允许切换和显示，但只有第一人称能显示
+  - 相机高度：眼睛高度，眼睛高度，当前位置
+  - 飞行：否，是，是
+  - 碰撞：是，是，否
+  - setCamera中if (mode == PlayerMode::Spectator)，应该在状态转换时做
+  - 飞行是processInput中if (mode == PlayerMode::Spectator)判断，应该在物理里面做
+- 区块边界用颜色表示不同加载状态，限制显示距离
+
 ### 架构
 
 - 事件系统
@@ -88,15 +107,12 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 批量buildAirRows
   - 热缓存和冷缓存
   - 多线程网格构建
-  - 区块边界用颜色表示不同加载状态
   - 贪婪网格，影响纹理/平滑光照/AO/透明
   - 远距离区块景深
   - 区块LOD，优化draw call
 - 方块
   - 24旋转态
   - 定义数据化
-  - RayCast选择方块
-  - 破坏和放置方块
   - 非方形方块
   - 贴图集
   - LOD
