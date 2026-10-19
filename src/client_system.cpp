@@ -26,14 +26,13 @@ void InputSystem::update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float d
         }
 
         auto& transform = view.get<TransformComponent>(entity);
-        auto& player = view.get<PlayerComponent>(entity);
         auto& input = view.get<ControllerInputComponent>(entity);
-        renderContext_->processInput(transform.rotation, player.mode, input);
+        renderContext_->processInput(transform.rotation, input, player_rules::modelVisible[view.get<PlayerComponent>(entity).mode]);
 
         if (input.jump) {
             actor_simulation::refreshGrounded(voxelWorld, registry, entity);
         }
-        actor_simulation::applyControllerInput(registry, entity, deltaTime, false);
+        actor_simulation::applyControllerInput(registry, entity, false);
         actor_simulation::simulatePhysics(voxelWorld, registry, entity, deltaTime);
         break;
     }

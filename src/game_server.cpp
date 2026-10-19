@@ -725,10 +725,10 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
     transform.position = input.position;
     transform.rotation.x = input.pitch;
     transform.rotation.y = input.yaw;
+    actorWorld_.setPlayerMode(entity, input.playerMode);
     if (auto* physics = registry.try_get<PhysicsComponent>(entity)) {
         physics->velocity = input.velocity;
     }
-    actorWorld_.setPlayerMode(entity, input.playerMode);
     sessionIt->second.lastProcessedInputSequence = input.sequence;
 }
 

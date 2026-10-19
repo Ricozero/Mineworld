@@ -5,10 +5,11 @@
 
 #include "chunk_layout.h"
 #include "orientation.h"
+#include "player_model.h"
 #include "voxel_world.h"
 
 std::optional<BlockHit> selectPlayerBlock(const VoxelWorld& world, const TransformComponent& transform) {
-    const glm::vec3 origin = transform.position + glm::vec3(0.0f, kPlayerEyeHeight, 0.0f);
+    const glm::vec3 origin = transform.position + glm::vec3(0.0f, kPlayerModel.eyeHeight(), 0.0f);
     const glm::dvec3 ray{orientation::fromYawPitchDegrees(transform.rotation.y, transform.rotation.x).forward};
     for (int axis = 0; axis < 3; ++axis) {
         if (!std::isfinite(origin[axis]) || !std::isfinite(ray[axis]) ||
@@ -46,7 +47,7 @@ std::optional<BlockHit> selectPlayerBlock(const VoxelWorld& world, const Transfo
 
 std::optional<glm::ivec3> blockEditTarget(const VoxelWorld& world, const entt::registry& registry, entt::entity player, BlockEditAction action) {
     if (!registry.valid(player) || !registry.all_of<TransformComponent, PlayerComponent>(player) ||
-        registry.get<PlayerComponent>(player).mode != PlayerMode::Survival) return std::nullopt;
+        !player_rules::canInteractBlocks[registry.get<PlayerComponent>(player).mode]) return std::nullopt;
     const auto hit = selectPlayerBlock(world, registry.get<TransformComponent>(player));
     if (!hit) return std::nullopt;
     if (action == BlockEditAction::Break) return hit->blockPos;

@@ -356,7 +356,7 @@ void GameClient::updateBlockInteraction() {
     auto& registry = actorWorld_.registry();
     for (auto entity : registry.view<SessionComponent, TransformComponent, PlayerComponent, ControllerInputComponent>()) {
         if (registry.get<SessionComponent>(entity).sessionId != localSessionId_) continue;
-        if (registry.get<PlayerComponent>(entity).mode != PlayerMode::Survival) break;
+        if (!player_rules::canInteractBlocks[registry.get<PlayerComponent>(entity).mode]) break;
         const auto& input = registry.get<ControllerInputComponent>(entity);
         if (input.breakBlock) editBlock(BlockEditAction::Break);
         else if (input.placeBlock) editBlock(BlockEditAction::Place);
@@ -553,8 +553,7 @@ void GameClient::renderWorld() {
             continue;
         }
         const auto& transform = view.get<TransformComponent>(entity);
-        const auto& player = view.get<PlayerComponent>(entity);
-        renderContext_->setCamera(transform.position, transform.rotation.y, transform.rotation.x, player.mode, localSessionId_);
+        renderContext_->setCamera(transform, entity, player_rules::modelVisible[view.get<PlayerComponent>(entity).mode]);
         break;
     }
 

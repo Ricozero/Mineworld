@@ -534,6 +534,32 @@ TEST_F(BlockEditServerTest, SuccessEchoesAuthorityToSenderAndOnlySubscribedPeers
     EXPECT_TRUE(updates(3).empty());
 }
 
+TEST_F(BlockEditServerTest, CreativeModeKeepsVelocityAndCanPlaceAndBreak) {
+    pose(1, {2.5f, 129.0f, 2.5f}, 0, PlayerMode::Creative);
+    edit({4, 130, 2}, BlockEditAction::Place, BlockData{BlockType::Stone});
+    EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{BlockType::Stone});
+    edit({4, 130, 2}, BlockEditAction::Break);
+    EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{});
+
+    NetClientInput input;
+    input.sequence = ++sequences[1];
+    input.position = {2.5f, 129.0f, 2.5f};
+    input.velocity = {1, 2, 3};
+    input.playerMode = PlayerMode::Spectator;
+    wire->receive(1, serializeClientInput(input));
+    server->update(1.0f / AppConfig::instance().ticksPerSecond);
+    NetEntitySnapshot snapshot;
+    ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
+    bool found = false;
+    for (const auto& actor : snapshot.actors) {
+        if (actor.playerMode == PlayerMode::Spectator) {
+            found = true;
+            EXPECT_EQ(actor.velocity, input.velocity);
+        }
+    }
+    EXPECT_TRUE(found);
+}
+
 TEST_F(BlockEditServerTest, RejectedReachOcclusionCollisionModeAndUnknownOnlyCorrectSender) {
     const auto checkReject = [&](glm::ivec3 pos, BlockEditAction action, BlockData requested, BlockData authority) {
         wire->sent.clear();

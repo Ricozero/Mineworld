@@ -8,7 +8,6 @@
 
 class VoxelWorld;
 
-inline constexpr float kPlayerEyeHeight = 1.62f;
 inline constexpr float kBlockReach = 5.0f;
 
 enum class BlockEditAction : uint8_t {

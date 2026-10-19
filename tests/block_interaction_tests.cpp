@@ -4,6 +4,7 @@
 
 #include "actor_world.h"
 #include "block_interaction.h"
+#include "player_model.h"
 #include "voxel_world.h"
 
 namespace {
@@ -13,7 +14,7 @@ TEST(PlayerBlockSelectionTest, HitsFirstFaceAtReachAndStopsBeforeFartherBlocks) 
     ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
     ASSERT_TRUE(world.setBlock({5, 2, 2}, BlockData{BlockType::Stone}));
     ASSERT_TRUE(world.setBlock({7, 2, 2}, BlockData{BlockType::Dirt}));
-    TransformComponent transform{{5.0f - kBlockReach, 2.5f - kPlayerEyeHeight, 2.5f}};
+    TransformComponent transform{{5.0f - kBlockReach, 2.5f - kPlayerModel.eyeHeight(), 2.5f}};
     const auto hit = selectPlayerBlock(world, transform);
     ASSERT_TRUE(hit);
     EXPECT_EQ(hit->blockPos, glm::ivec3(5, 2, 2));
@@ -32,7 +33,7 @@ TEST(PlayerBlockSelectionTest, NegativeCoordinatesAndBoundaryOrigins) {
     ASSERT_TRUE(world.loadChunk({-1, 0, 0}, ChunkData{}));
     ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
     ASSERT_TRUE(world.setBlock({-2, 2, 2}, BlockData{BlockType::Stone}));
-    TransformComponent transform{{0.0f, 2.5f - kPlayerEyeHeight, 2.5f}, {0.0f, 180.0f, 0.0f}};
+    TransformComponent transform{{0.0f, 2.5f - kPlayerModel.eyeHeight(), 2.5f}, {0.0f, 180.0f, 0.0f}};
     const auto hit = selectPlayerBlock(world, transform);
     ASSERT_TRUE(hit);
     EXPECT_EQ(hit->blockPos, glm::ivec3(-2, 2, 2));
@@ -49,7 +50,7 @@ TEST(PlayerBlockSelectionTest, UnknownChunksBlockSelectionAndInvalidTransformsAr
     VoxelWorld world;
     ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
     ASSERT_TRUE(world.loadChunk({1, 0, 1}, ChunkData{BlockType::Stone}));
-    TransformComponent transform{{15.5f, 2.5f - kPlayerEyeHeight, 15.25f}, {0.0f, 45.0f, 0.0f}};
+    TransformComponent transform{{15.5f, 2.5f - kPlayerModel.eyeHeight(), 15.25f}, {0.0f, 45.0f, 0.0f}};
     EXPECT_FALSE(selectPlayerBlock(world, transform));
     ASSERT_TRUE(world.loadChunk({1, 0, 0}, ChunkData{}));
     ASSERT_TRUE(selectPlayerBlock(world, transform));
@@ -67,12 +68,14 @@ TEST(PlayerBlockSelectionTest, AxisAndDiagonalDirectionsUseDeterministicFaces) {
     VoxelWorld world;
     ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
     ASSERT_TRUE(world.setBlock({2, 4, 2}, BlockData{BlockType::Stone}));
-    TransformComponent transform{{2.5f, 1.5f - kPlayerEyeHeight, 2.5f}, {90.0f, 0.0f, 0.0f}};
+    TransformComponent transform{{2.5f, 1.5f - kPlayerModel.eyeHeight(), 2.5f}, {90.0f, 0.0f, 0.0f}};
     const auto vertical = selectPlayerBlock(world, transform);
     ASSERT_TRUE(vertical);
+    EXPECT_EQ(vertical->blockPos, glm::ivec3(2, 4, 2));
     EXPECT_EQ(vertical->faceNormal, glm::ivec3(0, -1, 0));
+    EXPECT_FLOAT_EQ(vertical->distance, 2.5f);
     ASSERT_TRUE(world.setBlock({3, 2, 3}, BlockData{BlockType::Stone}));
-    transform.position = {1.5f, 2.5f - kPlayerEyeHeight, 1.25f};
+    transform.position = {1.5f, 2.5f - kPlayerModel.eyeHeight(), 1.25f};
     transform.rotation = {0.0f, 45.0f, 0.0f};
     const auto diagonal = selectPlayerBlock(world, transform);
     ASSERT_TRUE(diagonal);

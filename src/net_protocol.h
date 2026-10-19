@@ -17,6 +17,7 @@
 #include "command.h"
 #include "entity.h"
 #include "net_protocol_generated.h"
+#include "player_mode.h"
 
 inline constexpr size_t kMaxChunkBatchBytes = 32 * 1024;
 inline constexpr size_t kMaxChunkUpsertsPerBatch = 64;

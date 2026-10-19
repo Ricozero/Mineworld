@@ -37,15 +37,12 @@
 #include "config.h"
 #include "entity.h"
 #include "log.h"
+#include "player_model.h"
 #include "profiler.h"
 #include "text.h"
+#include "utils.h"
 
 namespace {
-
-template <typename T>
-constexpr T cycleMode(T current) {
-    return static_cast<T>((static_cast<int>(current) + 1) % static_cast<int>(T::Count));
-}
 
 constexpr bgfx::ViewId kMainView = 0;
 constexpr bgfx::ViewId kImGuiView = 1;
@@ -172,13 +169,13 @@ void addHeadBox(MeshBuilder& mesh, glm::vec3 neckPosition, glm::vec3 localCenter
 
 void addPlayerModel(MeshBuilder& mesh, const TransformComponent& transform, glm::vec3 color) {
     const float yaw = transform.rotation.y;
-    const float pitch = std::clamp(transform.rotation.x, -60.0f, 60.0f);
+    const float pitch = transform.rotation.x;
 
-    const glm::vec3 bodyCenter = transform.position + glm::vec3(0.0f, 0.65f, 0.0f);
-    addOrientedBox(mesh, bodyCenter, glm::vec3(0.30f, 0.62f, 0.22f), yaw, color);
+    const glm::vec3 bodyCenter = transform.position + kPlayerModel.bodyCenter;
+    addOrientedBox(mesh, bodyCenter, kPlayerModel.bodyHalfSize, yaw, color);
 
-    const glm::vec3 neckPosition = transform.position + glm::vec3(0.0f, 1.25f, 0.0f);
-    addHeadBox(mesh, neckPosition, glm::vec3(0.0f, 0.30f, 0.0f), glm::vec3(0.28f), yaw, pitch, color * 1.12f);
+    const glm::vec3 neckPosition = transform.position + kPlayerModel.neckOffset;
+    addHeadBox(mesh, neckPosition, kPlayerModel.headCenter, kPlayerModel.headHalfSize, yaw, pitch, color * 1.12f);
 }
 
 void addLineBox(MeshBuilder& mesh, glm::vec3 min, glm::vec3 max, glm::vec3 color) {
@@ -578,7 +575,7 @@ void RenderContext::endFrame() {
     imguiFrameActive_ = false;
 }
 
-void RenderContext::processInput(glm::vec3& rotation, PlayerMode mode, ControllerInputComponent& input) {
+void RenderContext::processInput(glm::vec3& rotation, ControllerInputComponent& input, bool modelVisible) {
     input.move = glm::vec3(0.0f);
     input.jump = false;
     input.sprint = false;
@@ -623,7 +620,9 @@ void RenderContext::processInput(glm::vec3& rotation, PlayerMode mode, Controlle
     if (mouseCaptured_ && ImGui::IsKeyPressed(ImGuiKey_F4, false)) {
         input.playerMode = cycleMode(input.playerMode);
     }
-    if (ImGui::IsKeyPressed(ImGuiKey_F5, false) && mode == PlayerMode::Survival) cameraViewMode_ = cycleMode(cameraViewMode_);
+    if (mouseCaptured_ && modelVisible && ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
+        cameraViewMode_ = cycleMode(cameraViewMode_);
+    }
     if (!mouseCaptured_) return;
 
     double mouseX = 0.0;
@@ -641,9 +640,7 @@ void RenderContext::processInput(glm::vec3& rotation, PlayerMode mode, Controlle
     lastMouseY_ = mouseY;
     rotation.y += mouseDeltaX * kMouseSensitivity;
     rotation.x = std::clamp(rotation.x - mouseDeltaY * kMouseSensitivity, -88.0f, 88.0f);
-    cameraYaw_ = rotation.y;
-    cameraPitch_ = rotation.x;
-    if (wasCaptured && mode == PlayerMode::Survival) {
+    if (wasCaptured) {
         input.breakBlock = ImGui::IsMouseClicked(ImGuiMouseButton_Left, false);
         input.placeBlock = ImGui::IsMouseClicked(ImGuiMouseButton_Right, false) && !input.breakBlock;
     }
@@ -653,13 +650,9 @@ void RenderContext::processInput(glm::vec3& rotation, PlayerMode mode, Controlle
     if (ImGui::IsKeyDown(ImGuiKey_S)) input.move.x -= 1.0f;
     if (ImGui::IsKeyDown(ImGuiKey_A)) input.move.z -= 1.0f;
     if (ImGui::IsKeyDown(ImGuiKey_D)) input.move.z += 1.0f;
-    if (glm::dot(input.move, input.move) > 1.0f) input.move = glm::normalize(input.move);
-    if (mode == PlayerMode::Spectator) {
-        if (ImGui::IsKeyDown(ImGuiKey_Space)) input.move.y += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_LeftShift)) input.move.y -= 1.0f;
-    } else {
-        input.jump = ImGui::IsKeyPressed(ImGuiKey_Space, false);
-    }
+    if (ImGui::IsKeyDown(ImGuiKey_Space)) input.move.y += 1.0f;
+    if (ImGui::IsKeyDown(ImGuiKey_LeftShift)) input.move.y -= 1.0f;
+    input.jump = ImGui::IsKeyPressed(ImGuiKey_Space, false);
 }
 
 void RenderContext::appendConsoleLine(std::string text, bool success) {
@@ -679,35 +672,26 @@ std::optional<std::string> RenderContext::consumeConsoleInput() {
     return text;
 }
 
-void RenderContext::setCamera(const glm::vec3& position, float yaw, float pitch, PlayerMode mode, uint32_t localSessionId) {
-    localSessionId_ = localSessionId;
-    cameraYaw_ = yaw;
-    cameraPitch_ = pitch;
-
-    if (mode == PlayerMode::Spectator) {
-        cameraViewMode_ = CameraViewMode::FirstPerson;
-        cameraPosition_ = position;
-        return;
-    }
+void RenderContext::setCamera(const TransformComponent& transform, entt::entity localPlayer, bool modelVisible) {
+    cameraPosition_ = transform.position;
+    cameraYaw_ = transform.rotation.y;
+    cameraPitch_ = transform.rotation.x;
+    hiddenEntity_ = entt::null;
+    if (!modelVisible) return;
 
     constexpr float kCameraDistance = 4.0f;
     constexpr float kThirdPersonTargetHeight = 0.85f;
-    const glm::vec3 eyePosition = position + glm::vec3(0.0f, kPlayerEyeHeight, 0.0f);
-    const glm::vec3 thirdPersonTarget = position + glm::vec3(0.0f, kThirdPersonTargetHeight, 0.0f);
-
     switch (cameraViewMode_) {
         case CameraViewMode::FirstPerson:
-            cameraPosition_ = eyePosition;
+            cameraPosition_.y += kPlayerModel.eyeHeight();
+            hiddenEntity_ = localPlayer;
             break;
-        case CameraViewMode::ThirdPersonFront: {
-            cameraYaw_ = yaw + 180.0f;
-            cameraPitch_ = -pitch;
-            cameraPosition_ = thirdPersonTarget - cameraBasis().forward * kCameraDistance;
-            break;
-        }
+        case CameraViewMode::ThirdPersonFront:
+            cameraYaw_ += 180.0f;
+            cameraPitch_ = -cameraPitch_;
+            [[fallthrough]];
         case CameraViewMode::ThirdPersonBack:
-            cameraPitch_ = pitch;
-            cameraPosition_ = thirdPersonTarget - cameraBasis().forward * kCameraDistance;
+            cameraPosition_ += glm::vec3(0.0f, kThirdPersonTargetHeight, 0.0f) - cameraBasis().forward * kCameraDistance;
             break;
         default:
             break;
@@ -763,7 +747,7 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
         if (profilerMode_ != ProfilerMode::Hidden) {
             renderProfilerOverlay();
         }
-        if (cursorMode_ != CursorMode::Hidden && cameraViewMode_ == CameraViewMode::FirstPerson) {
+        if (cursorMode_ != CursorMode::Hidden) {
             renderCursorOverlay();
         }
         if (inGameMenuOpen_) {
@@ -782,6 +766,23 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
         frameNumber = bgfx::frame();
     }
     chunkManager.onFrameSubmitted(frameNumber);
+}
+
+void RenderContext::resetInGameState() {
+    cameraViewMode_ = CameraViewMode::FirstPerson;
+    hiddenEntity_ = entt::null;
+
+    lastMouseX_ = 0.0;
+    lastMouseY_ = 0.0;
+    hasMousePosition_ = false;
+    releaseMouse();
+    gameActive_ = false;
+    blockSelection_.reset();
+
+    console_ = {};
+
+    inGameMenuOpen_ = false;
+    pendingInGameMenuAction_ = InGameMenuAction::None;
 }
 
 void RenderContext::captureMouse() {
@@ -804,13 +805,6 @@ void RenderContext::releaseMouse() {
     ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
     glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     hasMousePosition_ = false;
-}
-
-void RenderContext::resetInGameMenu() {
-    inGameMenuOpen_ = false;
-    pendingInGameMenuAction_ = InGameMenuAction::None;
-    gameActive_ = false;
-    console_ = {};
 }
 
 RenderContext::InGameMenuAction RenderContext::consumeInGameMenuAction() {
@@ -1059,11 +1053,12 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
         MW_PROFILE_GAUGE("Render.VisibleEntities", static_cast<double>(view.size_hint()));
         for (auto entity : view) {
             const auto& meshComp = view.get<MeshComponent>(entity);
-            if (!meshComp.isVisible || shouldHideLocalPlayerModel(actorWorld, entity)) {
+            const auto* player = registry.try_get<PlayerComponent>(entity);
+            if (entity == hiddenEntity_ || (player && !player_rules::modelVisible[player->mode])) {
                 continue;
             }
 
-            const bool actorModel = registry.all_of<PlayerComponent>(entity) || registry.all_of<RobotComponent>(entity);
+            const bool actorModel = player || registry.all_of<RobotComponent>(entity);
             const size_t requiredVertices = actorModel ? kPlayerModelVertexCount : kBoxVertexCount;
             if (entityBatch.vertices.size() + requiredVertices > kMaxBatchVertices) {
                 submitMeshBatch(entityBatch, unlitShader_.program, kDepthLast);
@@ -1120,7 +1115,8 @@ void RenderContext::renderEntityNames(const ActorWorld& actorWorld, const float*
     auto* drawList = ImGui::GetBackgroundDrawList();
     for (const auto entity : view) {
         const auto& name = view.get<NameComponent>(entity).name;
-        if (name.empty() || !view.get<MeshComponent>(entity).isVisible || shouldHideLocalPlayerModel(actorWorld, entity)) {
+        const auto* player = registry.try_get<PlayerComponent>(entity);
+        if (name.empty() || entity == hiddenEntity_ || (player && !player_rules::modelVisible[player->mode])) {
             continue;
         }
         const auto& transform = view.get<TransformComponent>(entity);
@@ -1558,18 +1554,4 @@ void RenderContext::renderConsole() {
 
 orientation::Basis RenderContext::cameraBasis() const {
     return orientation::fromYawPitchDegrees(cameraYaw_, cameraPitch_);
-}
-
-bool RenderContext::shouldHideLocalPlayerModel(const ActorWorld& actorWorld, entt::entity entity) const {
-    if (cameraViewMode_ != CameraViewMode::FirstPerson) {
-        return false;
-    }
-
-    const auto& registry = actorWorld.registry();
-    if (!registry.all_of<SessionComponent>(entity)) {
-        return false;
-    }
-
-    const auto& session = registry.get<SessionComponent>(entity);
-    return session.sessionId == localSessionId_;
 }

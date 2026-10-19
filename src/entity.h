@@ -5,6 +5,15 @@
 #include <glm/glm.hpp>
 #include <string>
 
+#include "player_mode.h"
+
+enum class EntityType : uint8_t {
+    Actor,
+    Player,
+    Robot,
+    Count,
+};
+
 using ActorId = uint64_t;
 
 struct ActorComponent {
@@ -39,19 +48,6 @@ struct BoxColliderComponent {
     glm::vec3 size{1.0f};
 };
 
-enum class EntityType : uint8_t {
-    Actor,
-    Player,
-    Robot,
-    Count,
-};
-
-enum class PlayerMode : uint8_t {
-    Survival,
-    Spectator,
-    Count,
-};
-
 struct ControllerInputComponent {
     glm::vec3 move{0.0f};
     bool jump = false;
@@ -63,9 +59,8 @@ struct ControllerInputComponent {
 
 struct PlayerComponent {
     PlayerMode mode = PlayerMode::Survival;
-    float survivalMoveSpeed = 5.0f;
-    float spectatorMoveSpeed = 10.0f;
-    bool jumpRequested = false;
+    float walkingMoveSpeed = 5.0f;
+    float flyingMoveSpeed = 10.0f;
 };
 
 struct RobotComponent {
@@ -82,7 +77,6 @@ struct RandomMovementComponent {
 
 struct MeshComponent {
     glm::vec4 color{1.0f};
-    bool isVisible = true;
 };
 
 struct SessionComponent {

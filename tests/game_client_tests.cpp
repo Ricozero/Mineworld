@@ -329,8 +329,9 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     wire->receive(1, clientWire_->sent.back());
     server.update(0.0f);
     EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Spectator);
-    EXPECT_FALSE((serverRegistry.any_of<PhysicsComponent, BoxColliderComponent>(remote)));
-    EXPECT_FALSE(serverRegistry.get<MeshComponent>(remote).isVisible);
+    EXPECT_TRUE(serverRegistry.all_of<PhysicsComponent>(remote));
+    EXPECT_FALSE(serverRegistry.all_of<BoxColliderComponent>(remote));
+    EXPECT_FALSE(serverRegistry.get<PhysicsComponent>(remote).useGravity);
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
 
     client_->update(0.0f);
@@ -346,8 +347,9 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
     receiveSnapshot(snapshot);
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Spectator);
-    EXPECT_FALSE((localRegistry.any_of<PhysicsComponent, BoxColliderComponent>(local)));
-    EXPECT_FALSE(localRegistry.get<MeshComponent>(local).isVisible);
+    EXPECT_TRUE(localRegistry.all_of<PhysicsComponent>(local));
+    EXPECT_FALSE(localRegistry.all_of<BoxColliderComponent>(local));
+    EXPECT_FALSE(localRegistry.get<PhysicsComponent>(local).useGravity);
     EXPECT_EQ(localRegistry.get<TransformComponent>(local).position, localPosition);
 
     controller.playerMode = PlayerMode::Survival;
@@ -360,11 +362,27 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Survival);
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
     EXPECT_TRUE((localRegistry.all_of<PhysicsComponent, BoxColliderComponent>(local)));
-    EXPECT_TRUE(localRegistry.get<MeshComponent>(local).isVisible);
     serverRegistry.get<PhysicsComponent>(remote).drag = 0.125f;
     wire->receive(1, clientWire_->sent.back());
     server.update(0.0f);
     EXPECT_FLOAT_EQ(serverRegistry.get<PhysicsComponent>(remote).drag, 0.125f);
+
+    controller.playerMode = PlayerMode::Creative;
+    client_->update(0.0f);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
+    wire->receive(1, clientWire_->sent.back());
+    server.update(1.0f / AppConfig::instance().ticksPerSecond);
+    ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
+    receiveSnapshot(snapshot);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Creative);
+    EXPECT_EQ(serverRegistry.get<PlayerComponent>(remote).mode, PlayerMode::Creative);
+    EXPECT_TRUE((localRegistry.all_of<PhysicsComponent, BoxColliderComponent>(local)));
+    EXPECT_TRUE((serverRegistry.all_of<PhysicsComponent, BoxColliderComponent>(remote)));
+    EXPECT_FALSE(localRegistry.get<PhysicsComponent>(local).useGravity);
+    EXPECT_FALSE(serverRegistry.get<PhysicsComponent>(remote).useGravity);
+    receiveSnapshot(delayedSnapshot);
+    EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Creative);
+    EXPECT_EQ(controller.playerMode, PlayerMode::Creative);
 }
 
 TEST_F(GameClientNetworkTest, InterpolationDoesNotRestoreAnOlderPlayerMode) {
@@ -388,8 +406,9 @@ TEST_F(GameClientNetworkTest, InterpolationDoesNotRestoreAnOlderPlayerMode) {
     auto& registry = clientProbe_->world->registry();
     const auto remote = clientProbe_->world->getEntity(2);
     EXPECT_EQ(registry.get<PlayerComponent>(remote).mode, PlayerMode::Spectator);
-    EXPECT_FALSE((registry.any_of<PhysicsComponent, BoxColliderComponent>(remote)));
-    EXPECT_FALSE(registry.get<MeshComponent>(remote).isVisible);
+    EXPECT_TRUE(registry.all_of<PhysicsComponent>(remote));
+    EXPECT_FALSE(registry.all_of<BoxColliderComponent>(remote));
+    EXPECT_FALSE(registry.get<PhysicsComponent>(remote).useGravity);
 }
 
 TEST_F(GameClientNetworkTest, HeadlessSubmitsChatAndCommandsAndConsumesResults) {

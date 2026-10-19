@@ -267,7 +267,7 @@ int runClient(const std::string& dir) {
                 }
                 if (action == RenderContext::StartMenuAction::Local || action == RenderContext::StartMenuAction::Remote) {
                     stopClientSession(client, localServer, serverThread, stopServer);
-                    renderContext->resetInGameMenu();
+                    renderContext->resetInGameState();
                     stopServer = false;
                     playMode = action == RenderContext::StartMenuAction::Local ? ClientPlayMode::Local : ClientPlayMode::Remote;
                     if (playMode == ClientPlayMode::Local) {
@@ -297,9 +297,8 @@ int runClient(const std::string& dir) {
                         const RenderContext::ConnectingAction action = renderContext->renderConnecting(connectingAddress, connectingPort, client->statusText(), client->hasFailed());
                         if (action == RenderContext::ConnectingAction::Cancel) {
                             stopClientSession(client, localServer, serverThread, stopServer);
-                            renderContext->resetInGameMenu();
+                            renderContext->resetInGameState();
                             stopServer = false;
-                            renderContext->releaseMouse();
                             state = ClientState::StartMenu;
                         }
                     }
@@ -309,17 +308,15 @@ int runClient(const std::string& dir) {
                 if (client) {
                     client->update(elapsed.count());
                     if (client->hasFailed()) {
-                        renderContext->resetInGameMenu();
-                        renderContext->releaseMouse();
+                        renderContext->resetInGameState();
                         state = ClientState::ConnectionScreen;
                         break;
                     }
                 }
                 if (renderContext->consumeInGameMenuAction() == RenderContext::InGameMenuAction::ReturnToStart) {
                     stopClientSession(client, localServer, serverThread, stopServer);
-                    renderContext->resetInGameMenu();
+                    renderContext->resetInGameState();
                     stopServer = false;
-                    renderContext->releaseMouse();
                     state = ClientState::StartMenu;
                 }
                 break;

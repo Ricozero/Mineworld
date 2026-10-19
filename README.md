@@ -10,9 +10,10 @@ Mineworld 是一个使用 C++20 开发的多人在线体素游戏实验项目
 - 基于 bgfx、GLFW 和 ImGui 的渲染及界面
 - 基于 Asio、UDP 和 KCP 的可靠网络通信
 - 基于 FlatBuffers 的协议序列化、反序列化
+- 集成 Tracy 性能分析
 - 聊天、调试命令、输入历史
 - 选中方块、方块破坏、方块放置
-- 集成 Tracy 性能分析
+- 生存、创造、旁观模式
 
 ## 构建
 
@@ -68,18 +69,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-- 玩法逻辑散乱
-  - 模式：生存，创造，旁观
-  - 人称视角：允许切换，允许切换，可以切换但无效果
-  - 能否选中方块：可以，可以，不可以
-  - 是否显示自己模型：是，是，否
-  - 他人是该模式时是否显示模型：是，是，否
-  - 准星：都允许切换和显示，但只有第一人称能显示
-  - 相机高度：眼睛高度，眼睛高度，当前位置
-  - 飞行：否，是，是
-  - 碰撞：是，是，否
-  - setCamera中if (mode == PlayerMode::Spectator)，应该在状态转换时做
-  - 飞行是processInput中if (mode == PlayerMode::Spectator)判断，应该在物理里面做
 - 区块边界用颜色表示不同加载状态，限制显示距离
 
 ### 架构

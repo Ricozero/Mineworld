@@ -52,19 +52,19 @@ public:
     void pollEvents();
     void beginFrame();
     void endFrame();
-    void processInput(glm::vec3& rotation, PlayerMode mode, ControllerInputComponent& input);
+    void processInput(glm::vec3& rotation, ControllerInputComponent& input, bool modelVisible);
     std::optional<std::string> consumeConsoleInput();
     void appendConsoleLine(std::string text, bool success = true);
     void setGameActive(bool active) { gameActive_ = active; }
-    void setCamera(const glm::vec3& position, float yaw, float pitch, PlayerMode mode, uint32_t localSessionId);
+    void setCamera(const TransformComponent& transform, entt::entity localPlayer, bool modelVisible);
     void render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller);
     bool canSelectBlock() const { return mouseCaptured_ && !console_.open && !inGameMenuOpen_; }
     void setBlockSelection(std::optional<BlockHit> selection) { blockSelection_ = selection; }
+    void resetInGameState();
 
     // In-game menu
     void captureMouse();
     void releaseMouse();
-    void resetInGameMenu();
     InGameMenuAction consumeInGameMenuAction();
 
 private:
@@ -104,7 +104,6 @@ private:
     // Input helpers
     void openConsole(bool command);
     orientation::Basis cameraBasis() const;
-    bool shouldHideLocalPlayerModel(const ActorWorld& actorWorld, entt::entity entity) const;
 
     // Window & renderer
     std::string baseDir_;
@@ -125,7 +124,7 @@ private:
     float cameraYaw_ = -90.0f;
     float cameraPitch_ = -12.0f;
     CameraViewMode cameraViewMode_ = CameraViewMode::FirstPerson;
-    uint32_t localSessionId_ = 0;
+    entt::entity hiddenEntity_ = entt::null;
 
     // Mouse & input state
     double lastMouseX_ = 0.0;

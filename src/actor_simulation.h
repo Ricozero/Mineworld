@@ -6,7 +6,7 @@ class VoxelWorld;
 
 namespace actor_simulation {
 
-void applyControllerInput(entt::registry& registry, entt::entity entity, float deltaTime, bool consumeJump);
+void applyControllerInput(entt::registry& registry, entt::entity entity, bool consumeJump);
 void refreshGrounded(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity);
 void simulatePhysics(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity, float deltaTime);
 

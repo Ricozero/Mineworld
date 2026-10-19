@@ -11,6 +11,24 @@ BoxColliderComponent createPlayerCollider() {
     return collider;
 }
 
+void applyPlayerMode(entt::registry& registry, entt::entity entity, PlayerMode mode) {
+    registry.get<PlayerComponent>(entity).mode = mode;
+    auto& physics = registry.get_or_emplace<PhysicsComponent>(entity);
+    physics.velocity = glm::vec3(0.0f);
+    physics.acceleration = glm::vec3(0.0f);
+    physics.isGrounded = false;
+    physics.useGravity = player_rules::movement[mode] == PlayerMovement::Walking;
+    if (!player_rules::collides[mode]) {
+        registry.remove<BoxColliderComponent>(entity);
+    } else if (!registry.all_of<BoxColliderComponent>(entity)) {
+        registry.emplace<BoxColliderComponent>(entity, createPlayerCollider());
+    }
+    auto& input = registry.get<ControllerInputComponent>(entity);
+    input.jump = false;
+    input.breakBlock = false;
+    input.placeBlock = false;
+}
+
 }  // namespace
 
 entt::entity ActorWorld::createActor(ActorId id, glm::vec3 position) {
@@ -31,16 +49,13 @@ entt::entity ActorWorld::createPlayer(ActorId id, std::string_view name, std::op
         return entity;
     }
     setName(entity, name);
-    registry_.emplace<PlayerComponent>(entity).mode = mode;
+    registry_.emplace<PlayerComponent>(entity);
     registry_.emplace<ControllerInputComponent>(entity).playerMode = mode;
-    registry_.emplace<MeshComponent>(entity, glm::vec4(0.18f, 0.42f, 0.85f, 1.0f), mode != PlayerMode::Spectator);
+    registry_.emplace<MeshComponent>(entity, glm::vec4(0.18f, 0.42f, 0.85f, 1.0f));
     if (sessionId) {
         registry_.emplace<SessionComponent>(entity, *sessionId);
     }
-    if (mode != PlayerMode::Spectator) {
-        registry_.emplace<PhysicsComponent>(entity);
-        registry_.emplace<BoxColliderComponent>(entity, createPlayerCollider());
-    }
+    applyPlayerMode(registry_, entity, mode);
     return entity;
 }
 
@@ -56,7 +71,7 @@ entt::entity ActorWorld::createRobot(ActorId id, std::string_view name, glm::vec
     registry_.emplace<RobotComponent>(entity);
     registry_.emplace<RandomMovementComponent>(entity);
     registry_.emplace<ControllerInputComponent>(entity);
-    registry_.emplace<MeshComponent>(entity, glm::vec4(0.85f, 0.32f, 0.20f, 1.0f), true);
+    registry_.emplace<MeshComponent>(entity, glm::vec4(0.85f, 0.32f, 0.20f, 1.0f));
     return entity;
 }
 
@@ -112,13 +127,5 @@ void ActorWorld::setPlayerMode(entt::entity entity, PlayerMode mode) {
     if (!player || player->mode == mode) {
         return;
     }
-    player->mode = mode;
-    if (mode == PlayerMode::Spectator) {
-        registry_.remove<PhysicsComponent, BoxColliderComponent>(entity);
-        registry_.get<MeshComponent>(entity).isVisible = false;
-    } else {
-        registry_.emplace_or_replace<PhysicsComponent>(entity);
-        registry_.emplace_or_replace<BoxColliderComponent>(entity, createPlayerCollider());
-        registry_.get<MeshComponent>(entity).isVisible = true;
-    }
+    applyPlayerMode(registry_, entity, mode);
 }

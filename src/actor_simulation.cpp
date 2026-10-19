@@ -32,8 +32,9 @@ glm::ivec3 inclusiveMaxBlock(glm::vec3 max) {
     return ChunkLayout::worldToBlock(max - glm::vec3(kCollisionEpsilon));
 }
 
-bool isSpectatorPlayer(entt::registry& registry, entt::entity entity) {
-    return registry.all_of<PlayerComponent>(entity) && registry.get<PlayerComponent>(entity).mode == PlayerMode::Spectator;
+bool isFlyingPlayer(entt::registry& registry, entt::entity entity) {
+    const auto* player = registry.try_get<PlayerComponent>(entity);
+    return player && player_rules::movement[player->mode] == PlayerMovement::Flying;
 }
 
 BlockQueryResult findCollisionBoundary(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider, int axis, float delta, float& boundary) {
@@ -176,9 +177,9 @@ bool moveWithCollision(const VoxelWorld& voxelWorld, entt::registry& registry, e
 float movementSpeed(entt::registry& registry, entt::entity entity, const ControllerInputComponent& input) {
     if (registry.all_of<PlayerComponent>(entity)) {
         const auto& player = registry.get<PlayerComponent>(entity);
-        const bool spectator = player.mode == PlayerMode::Spectator;
-        const float baseSpeed = spectator ? player.spectatorMoveSpeed : player.survivalMoveSpeed;
-        const float multiplier = spectator ? AppConfig::instance().spectatorSprintMultiplier : AppConfig::instance().survivalSprintMultiplier;
+        const bool flying = isFlyingPlayer(registry, entity);
+        const float baseSpeed = flying ? player.flyingMoveSpeed : player.walkingMoveSpeed;
+        const float multiplier = flying ? AppConfig::instance().flyingSprintMultiplier : AppConfig::instance().walkingSprintMultiplier;
         return input.sprint ? baseSpeed * multiplier : baseSpeed;
     }
     if (registry.all_of<RobotComponent>(entity)) {
@@ -191,30 +192,29 @@ float movementSpeed(entt::registry& registry, entt::entity entity, const Control
 
 namespace actor_simulation {
 
-void applyControllerInput(entt::registry& registry, entt::entity entity, float deltaTime, bool consumeJump) {
-    if (!registry.all_of<TransformComponent, ControllerInputComponent>(entity)) {
+void applyControllerInput(entt::registry& registry, entt::entity entity, bool consumeJump) {
+    if (!registry.all_of<TransformComponent, PhysicsComponent, ControllerInputComponent>(entity)) {
         return;
     }
 
-    auto& transform = registry.get<TransformComponent>(entity);
+    const auto& transform = registry.get<TransformComponent>(entity);
     auto& input = registry.get<ControllerInputComponent>(entity);
+    auto& physics = registry.get<PhysicsComponent>(entity);
     const float speed = movementSpeed(registry, entity, input);
-    const bool spectator = isSpectatorPlayer(registry, entity);
 
-    if (spectator) {
+    if (isFlyingPlayer(registry, entity)) {
         const orientation::Basis basis = orientation::fromYawPitchDegrees(transform.rotation.y, transform.rotation.x);
         glm::vec3 move = basis.transform(glm::vec3(input.move.x, 0.0f, input.move.z)) + glm::vec3(0.0f, input.move.y, 0.0f);
         if (glm::dot(move, move) > 1.0f) {
             move = glm::normalize(move);
         }
-        transform.position += move * speed * deltaTime;
-    } else if (registry.all_of<PhysicsComponent>(entity)) {
+        physics.velocity = move * speed;
+    } else {
         const orientation::Basis basis = orientation::fromYawPitchDegrees(transform.rotation.y, 0.0f);
-        glm::vec3 move = basis.transform(input.move);
+        glm::vec3 move = basis.transform(glm::vec3(input.move.x, 0.0f, input.move.z));
         if (glm::dot(move, move) > 1.0f) {
             move = glm::normalize(move);
         }
-        auto& physics = registry.get<PhysicsComponent>(entity);
         const float airborneMultiplier = physics.isGrounded ? 1.0f : AppConfig::instance().airborneSpeedMultiplier;
         physics.velocity.x = move.x * speed * airborneMultiplier;
         physics.velocity.z = move.z * speed * airborneMultiplier;
@@ -247,7 +247,7 @@ void refreshGrounded(const VoxelWorld& voxelWorld, entt::registry& registry, ent
 }
 
 void simulatePhysics(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity, float deltaTime) {
-    if (isSpectatorPlayer(registry, entity) || !registry.all_of<TransformComponent, PhysicsComponent>(entity)) {
+    if (!registry.all_of<TransformComponent, PhysicsComponent>(entity)) {
         return;
     }
 

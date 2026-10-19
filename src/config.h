@@ -127,8 +127,8 @@ struct AppConfig {
     float gravity = 9.8f;
     float jumpSpeed = 5.0f;
     float maxFallSpeed = 50.0f;
-    float survivalSprintMultiplier = 1.6f;
-    float spectatorSprintMultiplier = 5.0f;
+    float walkingSprintMultiplier = 1.6f;
+    float flyingSprintMultiplier = 5.0f;
     float airborneSpeedMultiplier = 0.5f;
 
     static AppConfig& instance() {
@@ -155,8 +155,8 @@ struct AppConfig {
         gravity = cfg.getFloat("physics.gravity", gravity);
         jumpSpeed = cfg.getFloat("physics.jump_speed", jumpSpeed);
         maxFallSpeed = cfg.getFloat("physics.max_fall_speed", maxFallSpeed);
-        survivalSprintMultiplier = cfg.getFloat("physics.survival_sprint_multiplier", survivalSprintMultiplier);
-        spectatorSprintMultiplier = cfg.getFloat("physics.spectator_sprint_multiplier", spectatorSprintMultiplier);
+        walkingSprintMultiplier = cfg.getFloat("physics.walking_sprint_multiplier", cfg.getFloat("physics.survival_sprint_multiplier", walkingSprintMultiplier));
+        flyingSprintMultiplier = cfg.getFloat("physics.flying_sprint_multiplier", cfg.getFloat("physics.spectator_sprint_multiplier", flyingSprintMultiplier));
         airborneSpeedMultiplier = cfg.getFloat("physics.airborne_speed_multiplier", airborneSpeedMultiplier);
     }
 

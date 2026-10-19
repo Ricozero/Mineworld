@@ -53,7 +53,7 @@ void PhysicsSystem::updateMovement(VoxelWorld& voxelWorld, ActorWorld& actorWorl
         if (input.jump) {
             actor_simulation::refreshGrounded(voxelWorld, registry, entity);
         }
-        actor_simulation::applyControllerInput(registry, entity, deltaTime, false);
+        actor_simulation::applyControllerInput(registry, entity, false);
         actor_simulation::simulatePhysics(voxelWorld, registry, entity, deltaTime);
         input.jump = false;
     }
