@@ -69,8 +69,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-- 区块边界用颜色表示不同加载状态，限制显示距离
-
 ### 架构
 
 - 事件系统
@@ -99,6 +97,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 贪婪网格，影响纹理/平滑光照/AO/透明
   - 远距离区块景深
   - 区块LOD，优化draw call
+  - 区块边界用颜色表示不同加载状态
 - 方块
   - 24旋转态
   - 定义数据化

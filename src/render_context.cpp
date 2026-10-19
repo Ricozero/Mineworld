@@ -51,6 +51,7 @@ constexpr size_t kBoxVertexCount = 24;
 constexpr size_t kPlayerModelVertexCount = kBoxVertexCount * 2;
 constexpr size_t kLineBoxVertexCount = 8;
 constexpr size_t kMaxBatchVertices = UINT16_MAX;
+constexpr size_t ChunkBorderRadius = 4;
 constexpr float kVerticalFieldOfView = 70.0f;
 constexpr float kNearPlane = 0.1f;
 constexpr float kFarPlane = 1000.0f;
@@ -616,7 +617,7 @@ void RenderContext::processInput(glm::vec3& rotation, ControllerInputComponent& 
 
     if (ImGui::IsKeyPressed(ImGuiKey_F1, false)) profilerMode_ = cycleMode(profilerMode_);
     if (ImGui::IsKeyPressed(ImGuiKey_F2, false)) cursorMode_ = cycleMode(cursorMode_);
-    if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) showChunkBounds_ = !showChunkBounds_;
+    if (ImGui::IsKeyPressed(ImGuiKey_F3, false)) showChunkBorders_ = !showChunkBorders_;
     if (mouseCaptured_ && ImGui::IsKeyPressed(ImGuiKey_F4, false)) {
         input.playerMode = cycleMode(input.playerMode);
     }
@@ -1088,10 +1089,15 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             submitLineBatch(selectionMesh, unlitShader_.program, kDepthLast);
         }
 
-        if (showChunkBounds_) {
+        if (showChunkBorders_) {
             MeshBuilder lineBatch;
-            const glm::vec3 boundColor(1.0f, 0.92f, 0.25f);
+            const glm::vec3 borderColor(1.0f, 0.92f, 0.25f);
+            const glm::ivec3 cameraChunk = ChunkLayout::worldToChunk(cameraPosition_);
             for (const DrawableChunk& chunk : chunks) {
+                const glm::ivec3 offset = glm::abs(chunk.chunkPos - cameraChunk);
+                if (glm::any(glm::greaterThan(offset, glm::ivec3(ChunkBorderRadius)))) {
+                    continue;
+                }
                 if (lineBatch.vertices.size() + kLineBoxVertexCount > kMaxBatchVertices) {
                     submitLineBatch(lineBatch, unlitShader_.program, kDepthLast);
                     lineBatch.vertices.clear();
@@ -1100,7 +1106,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
 
                 const glm::vec3 min = glm::vec3(chunk.chunkPos) * static_cast<float>(ChunkLayout::kSize);
                 const glm::vec3 max = min + glm::vec3(static_cast<float>(ChunkLayout::kSize));
-                addLineBox(lineBatch, min, max, boundColor);
+                addLineBox(lineBatch, min, max, borderColor);
             }
             submitLineBatch(lineBatch, unlitShader_.program, kDepthLast);
         }

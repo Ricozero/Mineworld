@@ -156,7 +156,7 @@ private:
 
     // Overlay & in-game menu state
     ProfilerMode profilerMode_ = ProfilerMode::Hidden;
-    bool showChunkBounds_ = false;
+    bool showChunkBorders_ = false;
     CursorMode cursorMode_ = CursorMode::Cross;
     bool inGameMenuOpen_ = false;
     InGameMenuAction pendingInGameMenuAction_ = InGameMenuAction::None;
