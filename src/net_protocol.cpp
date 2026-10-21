@@ -3,6 +3,7 @@
 #include <flatbuffers/flatbuffers.h>
 #include <flatbuffers/verifier.h>
 
+#include <cassert>
 #include <type_traits>
 
 #include "chunk_layout.h"
@@ -56,12 +57,13 @@ using EnumValue = std::underlying_type_t<Enum>;
 template <typename Enum>
 EnumValue<Enum> toWireEnum(Enum value) {
     static_assert(std::is_unsigned_v<EnumValue<Enum>>);
+    assert(value < Enum::Count);
     return static_cast<EnumValue<Enum>>(value);
 }
 
 template <typename Enum>
 Enum fromWireEnum(EnumValue<Enum> value, Enum fallback) {
-    return value < toWireEnum(Enum::Count) ? static_cast<Enum>(value) : fallback;
+    return value < static_cast<EnumValue<Enum>>(Enum::Count) ? static_cast<Enum>(value) : fallback;
 }
 
 }  // namespace

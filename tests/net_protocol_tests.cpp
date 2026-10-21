@@ -14,7 +14,7 @@ namespace {
 using namespace test_support;
 
 using Payload = mineworld::net::NetMessagePayload;
-std::vector<uint8_t> malformedBatch(uint8_t compression, uint32_t rawSize) {
+std::vector<uint8_t> batchWithCompression(uint8_t compression, uint32_t rawSize) {
     flatbuffers::FlatBufferBuilder builder;
     const auto valid = ChunkCodec::encode(ChunkData{});
     const mineworld::net::IVec3 pos{0, 0, 0};
@@ -45,9 +45,7 @@ TEST(ChunkProtocolTest, BatchRoundTripAndLimits) {
     ASSERT_EQ(decoded.size(), 64) << "batch round trip failed";
     ASSERT_NO_FATAL_FAILURE(sameBlocks(decoded.back().blocks, chunk.getData()));
     ASSERT_EQ(decoded.back().chunkPos.x, 63) << "batch metadata changed";
-    ASSERT_FALSE(deserializeChunkUpsertBatch(malformedBatch(255, 3), decoded)) << "partially published unknown-codec batch";
-    ASSERT_EQ(decoded.size(), 64) << "partially published unknown-codec batch";
-    ASSERT_FALSE(deserializeChunkUpsertBatch(malformedBatch(0, 4), decoded)) << "partially published invalid-length batch";
+    ASSERT_FALSE(deserializeChunkUpsertBatch(batchWithCompression(0, 4), decoded)) << "partially published invalid-length batch";
     ASSERT_EQ(decoded.size(), 64) << "partially published invalid-length batch";
     ASSERT_FALSE(deserializeChunkUpsertBatch(std::span(bytes).first(bytes.size() / 2), decoded)) << "accepted truncated FlatBuffer";
     entries.push_back(entries.back());
@@ -80,6 +78,22 @@ TEST(ChunkProtocolTest, BatchRoundTripAndLimits) {
     unloads.resize(1);
     unloads[0].chunkPos.y = 99;
     ASSERT_TRUE(serializeChunkUnloadBatch(unloads, builder).empty()) << "accepted out-of-world chunk";
+}
+
+TEST(ChunkProtocolTest, UnknownCompressionFallsBackToUncompressedData) {
+    for (const uint8_t compression : {static_cast<uint8_t>(ChunkCompression::Count), uint8_t{255}}) {
+        SCOPED_TRACE(static_cast<int>(compression));
+        std::vector<NetDecodedChunkUpsert> decoded;
+        ASSERT_TRUE(deserializeChunkUpsertBatch(batchWithCompression(compression, 3), decoded));
+        ASSERT_EQ(decoded.size(), 2u);
+        for (const auto& chunk : decoded) {
+            EXPECT_EQ(chunk.chunkPos, glm::ivec3(0));
+            ASSERT_NO_FATAL_FAILURE(sameBlocks(chunk.blocks, ChunkData{}));
+        }
+        EXPECT_FALSE(deserializeChunkUpsertBatch(batchWithCompression(compression, 4), decoded));
+        ASSERT_EQ(decoded.size(), 2u);
+        ASSERT_NO_FATAL_FAILURE(sameBlocks(decoded.back().blocks, ChunkData{}));
+    }
 }
 
 TEST(ActorProtocolTest, IdNamesAndHelloRoundTrip) {
@@ -281,8 +295,6 @@ TEST(BlockProtocolTest, RoundTripAndMalformedUpdates) {
     EXPECT_EQ(result.block, update.block);
     EXPECT_FALSE(deserializeBlockEdit(packet, decoded));
     EXPECT_FALSE(deserializeBlockUpdate(std::span(packet).first(packet.size() / 2), result));
-    request.action = BlockEditAction::Count;
-    EXPECT_TRUE(serializeBlockEdit(request).empty());
     update.block.type = BlockType::Count;
     EXPECT_TRUE(serializeBlockUpdate(update).empty());
     flatbuffers::FlatBufferBuilder builder;
@@ -291,6 +303,23 @@ TEST(BlockProtocolTest, RoundTripAndMalformedUpdates) {
     const auto root = mineworld::net::CreateNetMessage(builder, Payload::BlockUpdate, invalid.Union());
     mineworld::net::FinishNetMessageBuffer(builder, root);
     EXPECT_FALSE(deserializeBlockUpdate({builder.GetBufferPointer(), builder.GetSize()}, result));
+}
+
+TEST(BlockProtocolTest, UnknownActionFallsBackToBreak) {
+    for (const uint8_t action : {static_cast<uint8_t>(BlockEditAction::Count), uint8_t{255}}) {
+        SCOPED_TRACE(static_cast<int>(action));
+        const NetBlockEdit request{{-17, 2, 31}, BlockEditAction::Place, {BlockType::Wood, BlockOrientation::East}};
+        flatbuffers::FlatBufferBuilder builder;
+        const mineworld::net::IVec3 pos{request.blockPos.x, request.blockPos.y, request.blockPos.z};
+        const auto edit = mineworld::net::CreateBlockEdit(builder, &pos, action, packBlock(request.block));
+        const auto root = mineworld::net::CreateNetMessage(builder, Payload::BlockEdit, edit.Union());
+        mineworld::net::FinishNetMessageBuffer(builder, root);
+        NetBlockEdit decoded;
+        ASSERT_TRUE(deserializeBlockEdit({builder.GetBufferPointer(), builder.GetSize()}, decoded));
+        EXPECT_EQ(decoded.blockPos, request.blockPos);
+        EXPECT_EQ(decoded.action, BlockEditAction::Break);
+        EXPECT_EQ(decoded.block, request.block);
+    }
 }
 
 }  // namespace
