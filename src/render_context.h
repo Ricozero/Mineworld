@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <entt/entt.hpp>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <optional>
 #include <string>
@@ -107,6 +108,7 @@ private:
 
     // Window & renderer
     std::string baseDir_;
+    std::filesystem::path shaderBinaryDir_;
     std::vector<uint8_t> fontData_;
     std::vector<uint8_t> fallbackFontData_;
     GLFWwindow* window_ = nullptr;

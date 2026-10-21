@@ -39,6 +39,7 @@
 #include "log.h"
 #include "player_model.h"
 #include "profiler.h"
+#include "shader_compiler.h"
 #include "text.h"
 #include "utils.h"
 
@@ -263,22 +264,6 @@ std::vector<uint8_t> readBinaryFile(const std::filesystem::path& path) {
     return data;
 }
 
-const char* shaderDirectoryForRenderer(bgfx::RendererType::Enum renderer) {
-    switch (renderer) {
-        case bgfx::RendererType::Direct3D11:
-        case bgfx::RendererType::Direct3D12:
-            return "dx11";
-        case bgfx::RendererType::OpenGL:
-            return "glsl";
-        case bgfx::RendererType::OpenGLES:
-            return "essl";
-        case bgfx::RendererType::Vulkan:
-            return "spirv";
-        default:
-            return "dx11";
-    }
-}
-
 double timestampRangeMs(int64_t begin, int64_t end, int64_t frequency) {
     if (frequency <= 0 || end <= begin) {
         return 0.0;
@@ -394,6 +379,11 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
         return false;
     }
     bgfxInitialized_ = true;
+
+    if (!prepareShaderBinaries(std::filesystem::path(baseDir_), bgfx::getRendererType(), shaderBinaryDir_)) {
+        shutdown();
+        return false;
+    }
 
     PosColorVertex::layout.begin()
         .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
@@ -815,12 +805,10 @@ RenderContext::InGameMenuAction RenderContext::consumeInGameMenuAction() {
 }
 
 bool RenderContext::loadProgram(const char* vertexName, const char* fragmentName, uint16_t& program) const {
-    const char* rendererDir = shaderDirectoryForRenderer(bgfx::getRendererType());
-    const std::filesystem::path shaderDir = std::filesystem::path(baseDir_) / "shaders" / rendererDir;
-    const std::vector<uint8_t> vertexShaderData = readBinaryFile(shaderDir / vertexName);
-    const std::vector<uint8_t> fragmentShaderData = readBinaryFile(shaderDir / fragmentName);
+    const std::vector<uint8_t> vertexShaderData = readBinaryFile(shaderBinaryDir_ / vertexName);
+    const std::vector<uint8_t> fragmentShaderData = readBinaryFile(shaderBinaryDir_ / fragmentName);
     if (vertexShaderData.empty() || fragmentShaderData.empty()) {
-        logging::error("Failed to load shaders {}/{} from {}", vertexName, fragmentName, shaderDir.string());
+        logging::error("Failed to load shaders {}/{} from {}", vertexName, fragmentName, shaderBinaryDir_.string());
         return false;
     }
 

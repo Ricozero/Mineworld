@@ -8,35 +8,39 @@ target_link_libraries(mineworld PRIVATE mineworld_core)
 # Copy config template to bin
 configure_file(${CMAKE_SOURCE_DIR}/config.ini ${CMAKE_SOURCE_DIR}/bin/config.ini COPYONLY)
 
-# Compile shaders
-set(MINEWORLD_SHADER_SOURCE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/shaders)
-set(MINEWORLD_SHADER_OUTPUT_DIR ${CMAKE_SOURCE_DIR}/bin/shaders)
-set(MINEWORLD_SHADER_PROGRAMS unlit imgui chunk)
-set(MINEWORLD_SHADER_BINARIES "")
-set(MINEWORLD_VARYING_DEF ${MINEWORLD_SHADER_SOURCE_DIR}/varying.def.sc)
+# Package the runtime shader compiler
+get_target_property(MINEWORLD_SHADERC_LOCATION bgfx::shaderc IMPORTED_LOCATION)
+if(NOT MINEWORLD_SHADERC_LOCATION)
+    get_target_property(MINEWORLD_SHADERC_CONFIGS bgfx::shaderc IMPORTED_CONFIGURATIONS)
+    foreach(config ${MINEWORLD_SHADERC_CONFIGS})
+        get_target_property(MINEWORLD_SHADERC_LOCATION bgfx::shaderc IMPORTED_LOCATION_${config})
+        if(MINEWORLD_SHADERC_LOCATION)
+            break()
+        endif()
+    endforeach()
+endif()
+if(NOT MINEWORLD_SHADERC_LOCATION)
+    message(FATAL_ERROR "Cannot locate the runtime shader compiler")
+endif()
+get_filename_component(MINEWORLD_SHADER_TOOL_DIR "${MINEWORLD_SHADERC_LOCATION}" DIRECTORY)
+file(GLOB MINEWORLD_SHADER_TOOL_DLLS CONFIGURE_DEPENDS "${MINEWORLD_SHADER_TOOL_DIR}/*.dll")
+file(GLOB MINEWORLD_SHADER_HEADERS CONFIGURE_DEPENDS "${BGFX_SHADER_INCLUDE_PATH}/*.sh")
+if(NOT MINEWORLD_SHADER_HEADERS)
+    message(FATAL_ERROR "Cannot locate bgfx shader headers in ${BGFX_SHADER_INCLUDE_PATH}")
+endif()
 
-foreach(program ${MINEWORLD_SHADER_PROGRAMS})
-    bgfx_compile_shaders(
-        TYPE VERTEX
-        SHADERS ${MINEWORLD_SHADER_SOURCE_DIR}/vs_${program}.sc
-        VARYING_DEF ${MINEWORLD_VARYING_DEF}
-        OUTPUT_DIR ${MINEWORLD_SHADER_OUTPUT_DIR}
-        OUT_FILES_VAR MINEWORLD_VERTEX_SHADERS
-    )
-
-    bgfx_compile_shaders(
-        TYPE FRAGMENT
-        SHADERS ${MINEWORLD_SHADER_SOURCE_DIR}/fs_${program}.sc
-        VARYING_DEF ${MINEWORLD_VARYING_DEF}
-        OUTPUT_DIR ${MINEWORLD_SHADER_OUTPUT_DIR}
-        OUT_FILES_VAR MINEWORLD_FRAGMENT_SHADERS
-    )
-
-    list(APPEND MINEWORLD_SHADER_BINARIES ${MINEWORLD_VERTEX_SHADERS} ${MINEWORLD_FRAGMENT_SHADERS})
-endforeach()
-
-add_custom_target(mineworld_shaders DEPENDS ${MINEWORLD_SHADER_BINARIES})
-add_dependencies(mineworld mineworld_shaders)
+add_custom_target(mineworld_shader_tools
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+        "$<TARGET_FILE_DIR:mineworld>/tools/bgfx"
+        "${CMAKE_SOURCE_DIR}/shaders/include"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        "$<TARGET_FILE:bgfx::shaderc>" ${MINEWORLD_SHADER_TOOL_DLLS}
+        "$<TARGET_FILE_DIR:mineworld>/tools/bgfx"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${MINEWORLD_SHADER_HEADERS} "${CMAKE_SOURCE_DIR}/shaders/include"
+    VERBATIM
+)
+add_dependencies(mineworld mineworld_shader_tools)
 
 # Generate FlatBuffers code
 set(MINEWORLD_FBS_SCHEMA ${CMAKE_CURRENT_SOURCE_DIR}/net_protocol.fbs)

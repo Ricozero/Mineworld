@@ -69,12 +69,20 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
+- 方块纹理
+  - 纹理数组或贴图集
+  - mipmap
+- Handle资源管理系统热加载，F6重新加载
+
 ### 架构
 
 - 事件系统
 - 输入系统
 - Lua，Sol2，协程
-- Handle资源管理系统热加载（音乐，音效，材质，贴图集，着色器，脚本）
+- 资源管理
+  - 音乐，音效
+  - 贴图，着色器，模型
+  - 脚本
 - 区域Region概念
   - 实体查询
   - 批量存取
@@ -102,8 +110,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 24旋转态
   - 定义数据化
   - 非方形方块
-  - 贴图集
-  - LOD
+  - 几何LOD
 - 实体
   - 方块实体
   - 敌人/中立/友好NPC
