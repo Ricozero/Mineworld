@@ -6,7 +6,6 @@
 #include <cstdint>
 #include <deque>
 #include <entt/entt.hpp>
-#include <filesystem>
 #include <glm/glm.hpp>
 #include <optional>
 #include <string>
@@ -16,6 +15,7 @@
 #include "entity.h"
 #include "input_history.h"
 #include "orientation.h"
+#include "shader_resource.h"
 #include "text.h"
 
 class ClientChunkManager;
@@ -34,7 +34,7 @@ public:
     enum class InGameMenuAction { None, ReturnToStart };
     // clang-format on
 
-    RenderContext() = default;
+    explicit RenderContext(ResourceManager& resources) : resources_(resources) {}
     ~RenderContext();
 
     RenderContext(const RenderContext&) = delete;
@@ -75,18 +75,13 @@ private:
     enum class ProfilerMode { Hidden, Summary, Full, Count };
     // clang-format on
 
-    struct ShaderProgram {
-        uint16_t program = 0xffff;
-    };
-
     struct ImGuiShader {
-        uint16_t program = 0xffff;
+        Handle<ShaderProgramRes> program;
         uint16_t fontTexture = 0xffff;
         uint16_t textureUniform = 0xffff;
     };
 
     // Init helpers
-    bool loadProgram(const char* vertexName, const char* fragmentName, uint16_t& program) const;
     bool loadShaders();
     void destroyShaders();
     bool initializeImGui();
@@ -107,8 +102,8 @@ private:
     orientation::Basis cameraBasis() const;
 
     // Window & renderer
+    ResourceManager& resources_;
     std::string baseDir_;
-    std::filesystem::path shaderBinaryDir_;
     std::vector<uint8_t> fontData_;
     std::vector<uint8_t> fallbackFontData_;
     GLFWwindow* window_ = nullptr;
@@ -117,8 +112,8 @@ private:
     int framebufferHeight_ = 720;
     int windowWidth_ = 1280;
     int windowHeight_ = 720;
-    ShaderProgram unlitShader_;
-    ShaderProgram chunkShader_;
+    Handle<ShaderProgramRes> unlitShader_;
+    Handle<ShaderProgramRes> chunkShader_;
     uint16_t chunkFadeUniform_ = 0xffff;
 
     // Camera

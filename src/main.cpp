@@ -24,6 +24,7 @@
 #include "log.h"
 #include "profiler.h"
 #include "render_context.h"
+#include "resource_manager.h"
 #include "stdin_console.h"
 #include "text.h"
 
@@ -165,8 +166,8 @@ bool initializeServer(std::unique_ptr<GameServer>& server) {
     }
 }
 
-bool initializeRenderContext(std::unique_ptr<RenderContext>& renderContext, const std::string& dir) {
-    renderContext = std::make_unique<RenderContext>();
+bool initializeRenderContext(std::unique_ptr<RenderContext>& renderContext, ResourceManager& resources, const std::string& dir) {
+    renderContext = std::make_unique<RenderContext>(resources);
     const AppConfig& cfg = AppConfig::instance();
     if (!renderContext->initialize(cfg.windowWidth, cfg.windowHeight, "Mineworld", dir)) {
         return false;
@@ -234,8 +235,9 @@ int runClient(const std::string& dir) {
     logging::setThreadChannel(logging::Channel::Client);
 
     AppConfig::instance().load(dir);
+    ResourceManager resources;
     std::unique_ptr<RenderContext> renderContext;
-    if (!initializeRenderContext(renderContext, dir)) {
+    if (!initializeRenderContext(renderContext, resources, dir)) {
         return 1;
     }
 

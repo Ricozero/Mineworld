@@ -10,6 +10,7 @@
 #include <thread>
 
 #include "shader_compiler.h"
+#include "shader_resource.h"
 #include "test_support.h"
 
 namespace {
@@ -84,6 +85,54 @@ TEST_F(ShaderCompilerTest, CompilesOnlySelectedBackendAndReusesFreshCacheWithout
     EXPECT_FALSE(fs::exists(exeDir_ / "shaders/include"));
     fs::remove_all(exeDir_ / "tools");
     EXPECT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D12, binaryDir));
+}
+
+TEST_F(ShaderCompilerTest, ResourceLoaderOwnsProgramsReusesHandlesAndCleansUpBeforeBgfxShutdown) {
+    fs::path binaryDir;
+    ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
+    bgfx::Init init;
+    init.type = bgfx::RendererType::Noop;
+    init.resolution.width = 1;
+    init.resolution.height = 1;
+    ASSERT_TRUE(bgfx::init(init));
+    struct Shutdown {
+        ~Shutdown() { bgfx::shutdown(); }
+    } shutdown;
+    ResourceManager resources;
+    bgfx::frame();
+    bgfx::frame();
+    const uint16_t initialPrograms = bgfx::getStats()->numPrograms;
+    const uint16_t initialShaders = bgfx::getStats()->numShaders;
+    const uint16_t initialUniforms = bgfx::getStats()->numUniforms;
+    ASSERT_TRUE(registerShaderLoader(resources, binaryDir));
+    const ShaderProgramDesc description{"vs_unlit.sc.bin", "fs_unlit.sc.bin"};
+    const auto shader = resources.load<ShaderProgramRes>("unlit", description);
+    ASSERT_NE(resources.get(shader), nullptr);
+    EXPECT_TRUE(bgfx::isValid(resources.get(shader)->program));
+    EXPECT_EQ(resources.load<ShaderProgramRes>("unlit", description), shader);
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("unlit", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"}));
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("missing", {"missing.sc.bin", "fs_unlit.sc.bin"}));
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("mismatched", {"vs_unlit.sc.bin", "fs_imgui.sc.bin"}));
+    ASSERT_TRUE(resources.load<ShaderProgramRes>("mismatched", description));
+    ASSERT_TRUE(resources.load<ShaderProgramRes>("missing", description));
+    ASSERT_TRUE(resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"}));
+    ASSERT_TRUE(resources.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"}));
+    bgfx::frame();
+    bgfx::frame();
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
+    ASSERT_TRUE(resources.unload(shader));
+    EXPECT_EQ(resources.get(shader), nullptr);
+    const auto replacement = resources.load<ShaderProgramRes>("unlit", description);
+    ASSERT_NE(resources.get(replacement), nullptr);
+    EXPECT_NE(replacement, shader);
+    resources.unregisterLoader<ShaderProgramRes>();
+    EXPECT_EQ(resources.get(replacement), nullptr);
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("unlit", description));
+    bgfx::frame();
+    bgfx::frame();
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms);
+    EXPECT_EQ(bgfx::getStats()->numShaders, initialShaders);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms);
 }
 
 TEST_F(ShaderCompilerTest, OneNewerSourceRebuildsAllAndLeavesOtherBackendUntouched) {

@@ -380,7 +380,9 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
     }
     bgfxInitialized_ = true;
 
-    if (!prepareShaderBinaries(std::filesystem::path(baseDir_), bgfx::getRendererType(), shaderBinaryDir_)) {
+    std::filesystem::path shaderBinaryDir;
+    if (!prepareShaderBinaries(std::filesystem::path(baseDir_), bgfx::getRendererType(), shaderBinaryDir) ||
+        !registerShaderLoader(resources_, shaderBinaryDir)) {
         shutdown();
         return false;
     }
@@ -426,6 +428,7 @@ void RenderContext::shutdown() {
     destroyShaders();
 
     if (bgfxInitialized_) {
+        resources_.unregisterLoader<ShaderProgramRes>();
         bgfx::shutdown();
         bgfxInitialized_ = false;
     }
@@ -804,46 +807,11 @@ RenderContext::InGameMenuAction RenderContext::consumeInGameMenuAction() {
     return action;
 }
 
-bool RenderContext::loadProgram(const char* vertexName, const char* fragmentName, uint16_t& program) const {
-    const std::vector<uint8_t> vertexShaderData = readBinaryFile(shaderBinaryDir_ / vertexName);
-    const std::vector<uint8_t> fragmentShaderData = readBinaryFile(shaderBinaryDir_ / fragmentName);
-    if (vertexShaderData.empty() || fragmentShaderData.empty()) {
-        logging::error("Failed to load shaders {}/{} from {}", vertexName, fragmentName, shaderBinaryDir_.string());
-        return false;
-    }
-
-    const bgfx::ShaderHandle vertexShader = bgfx::createShader(bgfx::copy(vertexShaderData.data(), static_cast<uint32_t>(vertexShaderData.size())));
-    const bgfx::ShaderHandle fragmentShader = bgfx::createShader(bgfx::copy(fragmentShaderData.data(), static_cast<uint32_t>(fragmentShaderData.size())));
-    if (!bgfx::isValid(vertexShader) || !bgfx::isValid(fragmentShader)) {
-        logging::error("Failed to create bgfx shader {}", bgfx::isValid(vertexShader) ? fragmentName : vertexName);
-        if (bgfx::isValid(vertexShader)) {
-            bgfx::destroy(vertexShader);
-        }
-        if (bgfx::isValid(fragmentShader)) {
-            bgfx::destroy(fragmentShader);
-        }
-        return false;
-    }
-
-    const bgfx::ProgramHandle handle = bgfx::createProgram(vertexShader, fragmentShader, true);
-    if (!bgfx::isValid(handle)) {
-        logging::error("Failed to create bgfx shader program {}/{}", vertexName, fragmentName);
-        bgfx::destroy(vertexShader);
-        bgfx::destroy(fragmentShader);
-        return false;
-    }
-
-    program = handle.idx;
-    return true;
-}
-
 bool RenderContext::loadShaders() {
-    if (!loadProgram("vs_unlit.sc.bin", "fs_unlit.sc.bin", unlitShader_.program)) {
-        return false;
-    }
-    if (!loadProgram("vs_chunk.sc.bin", "fs_chunk.sc.bin", chunkShader_.program)) {
-        return false;
-    }
+    unlitShader_ = resources_.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"});
+    if (!unlitShader_) return false;
+    chunkShader_ = resources_.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
+    if (!chunkShader_) return false;
     const bgfx::UniformHandle fadeUniform = bgfx::createUniform("u_chunkFade", bgfx::UniformType::Vec4);
     if (!bgfx::isValid(fadeUniform)) {
         logging::error("Failed to create chunk fade uniform");
@@ -854,8 +822,8 @@ bool RenderContext::loadShaders() {
 }
 
 void RenderContext::destroyShaders() {
-    destroyHandle<bgfx::ProgramHandle>(unlitShader_.program);
-    destroyHandle<bgfx::ProgramHandle>(chunkShader_.program);
+    unlitShader_ = {};
+    chunkShader_ = {};
     destroyHandle<bgfx::UniformHandle>(chunkFadeUniform_);
 }
 
@@ -949,7 +917,8 @@ bool RenderContext::initializeImGui() {
     }
     imguiShader_.textureUniform = textureUniform.idx;
 
-    if (!loadProgram("vs_imgui.sc.bin", "fs_imgui.sc.bin", imguiShader_.program)) {
+    imguiShader_.program = resources_.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"});
+    if (!imguiShader_.program) {
         shutdownImGui();
         return false;
     }
@@ -957,7 +926,7 @@ bool RenderContext::initializeImGui() {
 }
 
 void RenderContext::shutdownImGui() {
-    destroyHandle<bgfx::ProgramHandle>(imguiShader_.program);
+    imguiShader_.program = {};
     destroyHandle<bgfx::UniformHandle>(imguiShader_.textureUniform);
     destroyHandle<bgfx::TextureHandle>(imguiShader_.fontTexture);
 
@@ -975,6 +944,11 @@ void RenderContext::shutdownImGui() {
 void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum) {
     MW_PROFILE_SCOPE("Render.World");
 
+    const auto* unlit = resources_.get(unlitShader_);
+    const auto* chunk = resources_.get(chunkShader_);
+    if (!unlit || !chunk) return;
+    const bgfx::ProgramHandle unlitProgram = unlit->program;
+    const bgfx::ProgramHandle chunkProgram = chunk->program;
     const ChunkRenderView renderData = chunkManager.renderData();
     const auto chunks = renderData.chunks;
     {
@@ -1017,7 +991,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 bgfx::setVertexBuffer(0, bgfx::DynamicVertexBufferHandle{binding.vertexBuffer}, binding.vertexOffset, binding.vertexCount);
                 bgfx::setIndexBuffer(quadIndexBuffer, 0, ChunkMeshPool::indexCountForVertices(binding.vertexCount));
                 bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_LESS | BGFX_STATE_CULL_CW);
-                bgfx::submit(kMainView, bgfx::ProgramHandle{chunkShader_.program}, depthSortKey(glm::dot(offset, offset)));
+                bgfx::submit(kMainView, chunkProgram, depthSortKey(glm::dot(offset, offset)));
                 ++submittedChunks;
                 submittedVertices += binding.vertexCount;
             }
@@ -1050,7 +1024,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             const bool actorModel = player || registry.all_of<RobotComponent>(entity);
             const size_t requiredVertices = actorModel ? kPlayerModelVertexCount : kBoxVertexCount;
             if (entityBatch.vertices.size() + requiredVertices > kMaxBatchVertices) {
-                submitMeshBatch(entityBatch, unlitShader_.program, kDepthLast);
+                submitMeshBatch(entityBatch, unlitProgram.idx, kDepthLast);
                 entityBatch.vertices.clear();
                 entityBatch.indices.clear();
             }
@@ -1064,7 +1038,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             }
         }
 
-        submitMeshBatch(entityBatch, unlitShader_.program, kDepthLast);
+        submitMeshBatch(entityBatch, unlitProgram.idx, kDepthLast);
     }
 
     {
@@ -1074,7 +1048,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             MeshBuilder selectionMesh;
             const glm::vec3 min = glm::vec3(blockSelection_->blockPos) - glm::vec3(0.002f);
             addLineBox(selectionMesh, min, glm::vec3(blockSelection_->blockPos) + glm::vec3(1.002f), glm::vec3(1.0f));
-            submitLineBatch(selectionMesh, unlitShader_.program, kDepthLast);
+            submitLineBatch(selectionMesh, unlitProgram.idx, kDepthLast);
         }
 
         if (showChunkBorders_) {
@@ -1087,7 +1061,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                     continue;
                 }
                 if (lineBatch.vertices.size() + kLineBoxVertexCount > kMaxBatchVertices) {
-                    submitLineBatch(lineBatch, unlitShader_.program, kDepthLast);
+                    submitLineBatch(lineBatch, unlitProgram.idx, kDepthLast);
                     lineBatch.vertices.clear();
                     lineBatch.indices.clear();
                 }
@@ -1096,7 +1070,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 const glm::vec3 max = min + glm::vec3(static_cast<float>(ChunkLayout::kSize));
                 addLineBox(lineBatch, min, max, borderColor);
             }
-            submitLineBatch(lineBatch, unlitShader_.program, kDepthLast);
+            submitLineBatch(lineBatch, unlitProgram.idx, kDepthLast);
         }
     }
 }
@@ -1383,7 +1357,9 @@ void RenderContext::renderImGuiDrawData(ImDrawData* drawData) {
     bgfx::setViewTransform(kImGuiView, nullptr, projection);
     bgfx::touch(kImGuiView);
 
-    const bgfx::ProgramHandle program{imguiShader_.program};
+    const auto* shader = resources_.get(imguiShader_.program);
+    if (!shader) return;
+    const bgfx::ProgramHandle program = shader->program;
     const bgfx::TextureHandle fontTexture{imguiShader_.fontTexture};
     const bgfx::UniformHandle textureUniform{imguiShader_.textureUniform};
     if (!bgfx::isValid(program) || !bgfx::isValid(fontTexture) || !bgfx::isValid(textureUniform)) {
