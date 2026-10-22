@@ -88,10 +88,30 @@ public:
         return slot.generation == handle.generation ? slot.resource.get() : nullptr;
     }
 
+    bool reloadAll() {
+        try {
+            for (auto& [type, storage] : pools_) {
+                if (!storage->prepareReload()) {
+                    for (auto& [type, storage] : pools_) storage->cancelReload();
+                    return false;
+                }
+            }
+        } catch (...) {
+            for (auto& [type, storage] : pools_) storage->cancelReload();
+            throw;
+        }
+        for (auto& [type, storage] : pools_) storage->commitReload();
+        for (auto& [type, storage] : pools_) storage->cancelReload();
+        return true;
+    }
+
 private:
     struct Storage {
         virtual ~Storage() = default;
         virtual void clear() = 0;
+        virtual bool prepareReload() = 0;
+        virtual void commitReload() noexcept = 0;
+        virtual void cancelReload() noexcept = 0;
     };
 
     template <typename T>
@@ -124,8 +144,28 @@ private:
             }
         }
 
+        bool prepareReload() override {
+            if (keys.empty()) return true;
+            replacements.resize(slots.size());
+            for (size_t index = 0; index < slots.size(); ++index) {
+                if (!slots[index].resource) continue;
+                replacements[index] = loader(slots[index].description);
+                if (!replacements[index]) return false;
+            }
+            return true;
+        }
+
+        void commitReload() noexcept override {
+            for (size_t index = 0; index < replacements.size(); ++index) {
+                if (replacements[index]) slots[index].resource.swap(replacements[index]);
+            }
+        }
+
+        void cancelReload() noexcept override { replacements.clear(); }
+
         Loader<T> loader;
         std::vector<Slot> slots;
+        std::vector<std::unique_ptr<T>> replacements;
         std::unordered_map<std::string, uint32_t> keys;
         uint32_t freeHead = UINT32_MAX;
     };

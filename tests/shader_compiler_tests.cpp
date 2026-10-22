@@ -43,18 +43,20 @@ protected:
 
     void TearDown() override { ASSERT_NO_THROW(removeTestDirectory()); }
 
-    void removeTestDirectory() {
+    void removeTestDirectory() { removeDirectory(root_); }
+
+    void removeDirectory(const fs::path& directory) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
         for (;;) {
             std::error_code error;
-            fs::remove_all(root_, error);
+            fs::remove_all(directory, error);
             if (!error) return;
             bool retry = false;
 #if defined(_WIN32)
             retry = error == std::errc::permission_denied || error == std::errc::device_or_resource_busy ||
                     (error.category() == std::system_category() && (error.value() == 32 || error.value() == 33));
 #endif
-            if (!retry || std::chrono::steady_clock::now() >= deadline) throw fs::filesystem_error("remove shader test directory", root_, error);
+            if (!retry || std::chrono::steady_clock::now() >= deadline) throw fs::filesystem_error("remove shader test directory", directory, error);
             std::this_thread::sleep_for(std::chrono::milliseconds(20));
         }
     }
@@ -83,7 +85,7 @@ TEST_F(ShaderCompilerTest, CompilesOnlySelectedBackendAndReusesFreshCacheWithout
     EXPECT_EQ(std::distance(fs::directory_iterator(binaryDir), fs::directory_iterator()), 6);
     EXPECT_EQ(std::distance(fs::directory_iterator(exeDir_ / "shaders"), fs::directory_iterator()), 1);
     EXPECT_FALSE(fs::exists(exeDir_ / "shaders/include"));
-    fs::remove_all(exeDir_ / "tools");
+    removeDirectory(exeDir_ / "tools");
     EXPECT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D12, binaryDir));
 }
 
@@ -133,6 +135,96 @@ TEST_F(ShaderCompilerTest, ResourceLoaderOwnsProgramsReusesHandlesAndCleansUpBef
     EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms);
     EXPECT_EQ(bgfx::getStats()->numShaders, initialShaders);
     EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms);
+}
+
+TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldProgramsOnFailure) {
+    fs::path binaryDir;
+    ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
+    bgfx::Init init;
+    init.type = bgfx::RendererType::Noop;
+    init.resolution.width = 1;
+    init.resolution.height = 1;
+    ASSERT_TRUE(bgfx::init(init));
+    struct Shutdown {
+        ~Shutdown() { bgfx::shutdown(); }
+    } shutdown;
+    ResourceManager resources;
+    bgfx::frame();
+    bgfx::frame();
+    const uint16_t initialPrograms = bgfx::getStats()->numPrograms;
+    const uint16_t initialShaders = bgfx::getStats()->numShaders;
+    const uint16_t initialUniforms = bgfx::getStats()->numUniforms;
+    const auto fadeUniform = bgfx::createUniform("u_chunkFade", bgfx::UniformType::Vec4);
+    const auto textureUniform = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
+    struct Uniforms {
+        bgfx::UniformHandle fade;
+        bgfx::UniformHandle texture;
+        ~Uniforms() {
+            bgfx::destroy(fade);
+            bgfx::destroy(texture);
+        }
+    } uniforms{fadeUniform, textureUniform};
+    ASSERT_TRUE(registerShaderLoader(resources, binaryDir));
+    const auto unlit = resources.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"});
+    const auto chunk = resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
+    const auto imgui = resources.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"});
+    ASSERT_NE(resources.get(unlit), nullptr);
+    ASSERT_NE(resources.get(chunk), nullptr);
+    ASSERT_NE(resources.get(imgui), nullptr);
+    const auto* oldUnlit = resources.get(unlit);
+    const auto* oldChunk = resources.get(chunk);
+    const auto* oldImgui = resources.get(imgui);
+    const auto oldProgram = oldUnlit->program;
+    const auto unlitSource = root_ / "shaders/fs_unlit.sc";
+    auto changedSource = contents(unlitSource);
+    const auto color = changedSource.find("gl_FragColor = v_color0;");
+    ASSERT_NE(color, std::string::npos);
+    changedSource.replace(color, std::string("gl_FragColor = v_color0;").size(), "gl_FragColor = v_color0 * vec4(0.5, 1.0, 1.0, 1.0);");
+    std::ofstream(unlitSource, std::ios::trunc) << changedSource;
+    ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
+
+    fs::copy_file(binaryDir / "fs_imgui.sc.bin", binaryDir / "fs_chunk.sc.bin", fs::copy_options::overwrite_existing);
+    EXPECT_FALSE(resources.reloadAll());
+    EXPECT_EQ(resources.get(unlit), oldUnlit);
+    EXPECT_EQ(resources.get(chunk), oldChunk);
+    EXPECT_EQ(resources.get(imgui), oldImgui);
+    bgfx::frame();
+    bgfx::frame();
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
+    fs::remove(binaryDir / "fs_chunk.sc.bin");
+    ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
+    ASSERT_TRUE(resources.reloadAll());
+    EXPECT_NE(resources.get(unlit)->program.idx, oldProgram.idx);
+    EXPECT_EQ(resources.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"}), unlit);
+    for (int attempt = 0; attempt < 2; ++attempt) ASSERT_TRUE(resources.reloadAll());
+    bgfx::frame();
+    bgfx::frame();
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 2);
+    bgfx::UniformInfo fadeInfo;
+    bgfx::UniformInfo textureInfo;
+    bgfx::getUniformInfo(fadeUniform, fadeInfo);
+    bgfx::getUniformInfo(textureUniform, textureInfo);
+    EXPECT_STREQ(fadeInfo.name, "u_chunkFade");
+    EXPECT_EQ(fadeInfo.type, bgfx::UniformType::Vec4);
+    EXPECT_EQ(fadeInfo.num, 1);
+    EXPECT_STREQ(textureInfo.name, "s_tex");
+    EXPECT_EQ(textureInfo.type, bgfx::UniformType::Sampler);
+
+    const auto* currentUnlit = resources.get(unlit);
+    const auto* currentChunk = resources.get(chunk);
+    const auto* currentImgui = resources.get(imgui);
+    std::ofstream(root_ / "shaders/fs_chunk.sc", std::ios::app) << "\n#error deliberate reload compile failure\n";
+    EXPECT_FALSE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
+    EXPECT_EQ(resources.get(unlit), currentUnlit);
+    EXPECT_EQ(resources.get(chunk), currentChunk);
+    EXPECT_EQ(resources.get(imgui), currentImgui);
+    resources.unregisterLoader<ShaderProgramRes>();
+    bgfx::frame();
+    bgfx::frame();
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms);
+    EXPECT_EQ(bgfx::getStats()->numShaders, initialShaders);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 2);
 }
 
 TEST_F(ShaderCompilerTest, OneNewerSourceRebuildsAllAndLeavesOtherBackendUntouched) {
@@ -210,7 +302,7 @@ TEST_F(ShaderCompilerTest, CompilesOpenGLGLESAndVulkanWithMatchingProfiles) {
 TEST_F(ShaderCompilerTest, RejectsMissingSourceCompilerAndUnsupportedBackend) {
     fs::path binaryDir;
     EXPECT_FALSE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Noop, binaryDir));
-    fs::remove_all(exeDir_ / "tools");
+    removeDirectory(exeDir_ / "tools");
     EXPECT_FALSE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
     fs::remove(root_ / "shaders/varying.def.sc");
     EXPECT_FALSE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
@@ -241,7 +333,7 @@ TEST_F(ShaderCompilerTest, DiscoversAddedShadersAndPreservesSubdirectories) {
     EXPECT_FALSE(fs::exists(binaryDir / "common.sc.bin"));
     EXPECT_FALSE(fs::exists(binaryDir / "vs_header.sh.bin"));
     EXPECT_FALSE(fs::exists(binaryDir / "cs_ignored.sc.bin"));
-    fs::remove_all(exeDir_ / "tools");
+    removeDirectory(exeDir_ / "tools");
     EXPECT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
 }
 

@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <glm/packing.hpp>
@@ -332,7 +333,7 @@ RenderContext::~RenderContext() {
     shutdown();
 }
 
-bool RenderContext::initialize(int width, int height, const char* title, const std::string& baseDir) {
+bool RenderContext::initialize(int width, int height, const char* title, const std::filesystem::path& baseDir) {
     baseDir_ = baseDir;
     framebufferWidth_ = width;
     framebufferHeight_ = height;
@@ -381,7 +382,7 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
     bgfxInitialized_ = true;
 
     std::filesystem::path shaderBinaryDir;
-    if (!prepareShaderBinaries(std::filesystem::path(baseDir_), bgfx::getRendererType(), shaderBinaryDir) ||
+    if (!prepareShaderBinaries(baseDir_, bgfx::getRendererType(), shaderBinaryDir) ||
         !registerShaderLoader(resources_, shaderBinaryDir)) {
         shutdown();
         return false;
@@ -617,6 +618,9 @@ void RenderContext::processInput(glm::vec3& rotation, ControllerInputComponent& 
     if (mouseCaptured_ && modelVisible && ImGui::IsKeyPressed(ImGuiKey_F5, false)) {
         cameraViewMode_ = cycleMode(cameraViewMode_);
     }
+    if (mouseCaptured_ && ImGui::IsKeyPressed(ImGuiKey_F6, false)) {
+        reloadResources();
+    }
     if (!mouseCaptured_) return;
 
     double mouseX = 0.0;
@@ -827,6 +831,19 @@ void RenderContext::destroyShaders() {
     destroyHandle<bgfx::UniformHandle>(chunkFadeUniform_);
 }
 
+bool RenderContext::reloadResources() {
+    try {
+        std::filesystem::path binaryDir;
+        if (prepareShaderBinaries(baseDir_, bgfx::getRendererType(), binaryDir) && resources_.reloadAll()) {
+            logging::info("Resources reloaded");
+            return true;
+        }
+    } catch (const std::exception& error) {
+        logging::error("Failed to reload resources: {}", error.what());
+    }
+    return false;
+}
+
 bool RenderContext::initializeImGui() {
     IMGUI_CHECKVERSION();
     imguiContext_ = ImGui::CreateContext();
@@ -848,7 +865,7 @@ bool RenderContext::initializeImGui() {
     }
     const AppConfig& config = AppConfig::instance();
     std::filesystem::path fontPath = config.fontPath;
-    if (fontPath.is_relative()) fontPath = std::filesystem::path(baseDir_) / fontPath;
+    if (fontPath.is_relative()) fontPath = baseDir_ / fontPath;
     fontPath = fontPath.lexically_normal();
 
     std::error_code fontPathError;
@@ -868,7 +885,7 @@ bool RenderContext::initializeImGui() {
         logging::warn("Font not found at {}, using the default font", fontPath.string());
     }
     if (!io.Fonts->Fonts.empty()) {
-        const std::filesystem::path fallbackFontPath = (std::filesystem::path(baseDir_) / "../fonts/DroidSansFallbackFull.ttf").lexically_normal();
+        const std::filesystem::path fallbackFontPath = (baseDir_ / "../fonts/DroidSansFallbackFull.ttf").lexically_normal();
         fallbackFontData_ = readBinaryFile(fallbackFontPath);
         if (!fallbackFontData_.empty()) {
             ImFontConfig fallbackFontConfig;

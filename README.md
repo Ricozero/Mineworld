@@ -10,7 +10,7 @@ Mineworld 是一个使用 C++20 开发的多人在线体素游戏实验项目
 - 基于 bgfx、GLFW 和 ImGui 的渲染及界面
 - 基于 Asio、UDP 和 KCP 的可靠网络通信
 - 基于 FlatBuffers 的协议序列化、反序列化
-- 资源管理器，统一加载和释放资源
+- 资源管理器，支持热加载
 - 集成 Tracy 性能分析
 - 聊天、调试命令、输入历史
 - 选中方块、方块破坏、方块放置
@@ -73,7 +73,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 - 方块纹理
   - 纹理数组或贴图集
   - mipmap
-- F6热加载资源
 - 源代码分文件夹
 
 ### 架构

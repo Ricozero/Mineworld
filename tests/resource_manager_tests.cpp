@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <type_traits>
 
@@ -94,6 +95,94 @@ TEST(ResourceManagerTest, OwnsResourcesUntilUnloadOrDestruction) {
         EXPECT_EQ(liveCount, 1);
     }
     EXPECT_EQ(liveCount, 0);
+}
+
+TEST(ResourceManagerTest, ReloadsLoadedResourcesAndPreservesHandlesKeysAndDescriptions) {
+    int liveCount = 0;
+    int version = 0;
+    int loads = 0;
+    ResourceManager resources;
+    EXPECT_TRUE(resources.reloadAll());
+    ASSERT_TRUE(resources.registerLoader<TestResource>([&](int value) {
+        ++loads;
+        return std::make_unique<TestResource>(value + version, liveCount);
+    }));
+    const auto removed = resources.load<TestResource>("removed", 9);
+    const auto first = resources.load<TestResource>("first", 1);
+    ASSERT_TRUE(resources.unload(removed));
+    const auto* oldResource = resources.get(first);
+    version = 10;
+    loads = 0;
+    ASSERT_TRUE(resources.reloadAll());
+    EXPECT_EQ(loads, 1);
+    EXPECT_EQ(liveCount, 1);
+    EXPECT_NE(resources.get(first), oldResource);
+    EXPECT_EQ(resources.get(first)->value, 11);
+    EXPECT_EQ(resources.load<TestResource>("first", 1), first);
+    EXPECT_FALSE(resources.load<TestResource>("first", 11));
+    EXPECT_EQ(resources.get(removed), nullptr);
+    const auto second = resources.load<TestResource>("second", 2);
+    EXPECT_EQ(second.index, removed.index);
+    EXPECT_NE(second.generation, removed.generation);
+    resources.unregisterLoader<TestResource>();
+    EXPECT_TRUE(resources.reloadAll());
+    EXPECT_EQ(liveCount, 0);
+    EXPECT_EQ(resources.get(first), nullptr);
+    EXPECT_EQ(resources.get(second), nullptr);
+}
+
+TEST(ResourceManagerTest, ReloadFailureAndExceptionsPreserveAllTypesAndAllowRetry) {
+    int liveCount = 0;
+    int version = 0;
+    int calls = 0;
+    int failureMode = 0;
+    bool reloading = false;
+    ResourceManager resources;
+    Handle<TestResource> first;
+    Handle<TestResource> second;
+    Handle<TextResource> text;
+    const auto fail = [&] {
+        if (!reloading) return false;
+        EXPECT_EQ(resources.get(first)->value, 1);
+        EXPECT_EQ(resources.get(second)->value, 2);
+        EXPECT_EQ(resources.get(text)->text, "original0");
+        if (++calls != 3) return false;
+        if (failureMode == 2) throw std::runtime_error("reload failed");
+        return failureMode == 1;
+    };
+    ASSERT_TRUE(resources.registerLoader<TestResource>([&](int value) {
+        return fail() ? nullptr : std::make_unique<TestResource>(value + version, liveCount);
+    }));
+    ASSERT_TRUE(resources.registerLoader<TextResource>([&](const std::string& value) {
+        return fail() ? nullptr : std::make_unique<TextResource>(TextResource{value + std::to_string(version)});
+    }));
+    first = resources.load<TestResource>("first", 1);
+    second = resources.load<TestResource>("second", 2);
+    text = resources.load<TextResource>("text", "original");
+    const auto* oldFirst = resources.get(first);
+    const auto* oldSecond = resources.get(second);
+    const auto* oldText = resources.get(text);
+    version = 100;
+    reloading = true;
+    for (const int mode : {1, 2}) {
+        failureMode = mode;
+        calls = 0;
+        if (mode == 1) EXPECT_FALSE(resources.reloadAll());
+        else EXPECT_THROW(resources.reloadAll(), std::runtime_error);
+        EXPECT_EQ(calls, 3);
+        EXPECT_EQ(resources.get(first), oldFirst);
+        EXPECT_EQ(resources.get(second), oldSecond);
+        EXPECT_EQ(resources.get(text), oldText);
+        EXPECT_EQ(liveCount, 2);
+    }
+    failureMode = 0;
+    calls = 0;
+    ASSERT_TRUE(resources.reloadAll());
+    EXPECT_EQ(calls, 3);
+    EXPECT_EQ(resources.get(first)->value, 101);
+    EXPECT_EQ(resources.get(second)->value, 102);
+    EXPECT_EQ(resources.get(text)->text, "original100");
+    EXPECT_EQ(liveCount, 2);
 }
 
 }  // namespace

@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <entt/entt.hpp>
+#include <filesystem>
 #include <glm/glm.hpp>
 #include <optional>
 #include <string>
@@ -41,7 +42,7 @@ public:
     RenderContext& operator=(const RenderContext&) = delete;
 
     // Lifecycle
-    bool initialize(int width, int height, const char* title, const std::string& baseDir);
+    bool initialize(int width, int height, const char* title, const std::filesystem::path& baseDir);
     void shutdown();
 
     // Menu screens
@@ -84,6 +85,7 @@ private:
     // Init helpers
     bool loadShaders();
     void destroyShaders();
+    bool reloadResources();
     bool initializeImGui();
     void shutdownImGui();
     void updateDisplayMetrics();
@@ -103,7 +105,7 @@ private:
 
     // Window & renderer
     ResourceManager& resources_;
-    std::string baseDir_;
+    std::filesystem::path baseDir_;
     std::vector<uint8_t> fontData_;
     std::vector<uint8_t> fallbackFontData_;
     GLFWwindow* window_ = nullptr;
