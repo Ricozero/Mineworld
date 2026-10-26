@@ -18,6 +18,7 @@
 #include "orientation.h"
 #include "shader_resource.h"
 #include "text.h"
+#include "texture_resource.h"
 
 class ClientChunkManager;
 class ChunkCuller;
@@ -159,4 +160,5 @@ private:
     bool imguiFrameActive_ = false;
     Handle<ShaderProgramRes> imguiProgram_;
     uint16_t imguiTextureUniform_ = 0xffff;
+    Handle<TextureRes> startMenuBackground_;
 };

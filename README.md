@@ -74,8 +74,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 - 方块纹理
   - shaderBackend 330
   - 纹理数组，mipmap
-- imgui贴图
-  - 背景贴图
 - 错误贴图
 - 昼夜系统，光照方向
 - 源代码分文件夹

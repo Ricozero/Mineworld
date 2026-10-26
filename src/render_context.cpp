@@ -486,6 +486,14 @@ RenderContext::StartMenuAction RenderContext::renderStartMenu(char* addressBuffe
     if (imguiContext_) {
         ImGui::SetCurrentContext(imguiContext_);
 
+        if (const auto* background = resources_.get(startMenuBackground_)) {
+            const auto* viewport = ImGui::GetMainViewport();
+            const float scale = std::max(viewport->Size.x / background->width, viewport->Size.y / background->height);
+            const ImVec2 size(background->width * scale, background->height * scale);
+            const ImVec2 min(viewport->Pos.x + (viewport->Size.x - size.x) * 0.5f, viewport->Pos.y + (viewport->Size.y - size.y) * 0.5f);
+            ImGui::GetBackgroundDrawList()->AddImage(ImTextureRef(imgui_texture::textureId(startMenuBackground_)), min, ImVec2(min.x + size.x, min.y + size.y));
+        }
+
         ImGui::SetNextWindowPos(ImVec2(windowWidth_ * 0.5f, windowHeight_ * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
         ImGui::SetNextWindowSize(ImVec2(360.0f, 0.0f), ImGuiCond_Always);
         constexpr ImGuiWindowFlags kWindowFlags = ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings;
@@ -925,11 +933,14 @@ bool RenderContext::initializeImGui() {
         shutdownImGui();
         return false;
     }
+    startMenuBackground_ = resources_.load<TextureRes>("start_menu_background", {"../textures/background.png"});
+    if (!startMenuBackground_) logging::warn("Failed to load start menu background, using the clear color");
     return true;
 }
 
 void RenderContext::shutdownImGui() {
     imguiProgram_ = {};
+    startMenuBackground_ = {};
     destroyHandle<bgfx::UniformHandle>(imguiTextureUniform_);
 
     if (imguiContext_) {
