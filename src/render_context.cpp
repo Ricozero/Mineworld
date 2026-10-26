@@ -37,6 +37,7 @@
 #include "client_chunk_manager.h"
 #include "config.h"
 #include "entity.h"
+#include "imgui_texture.h"
 #include "log.h"
 #include "player_model.h"
 #include "profiler.h"
@@ -383,7 +384,8 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
 
     std::filesystem::path shaderBinaryDir;
     if (!prepareShaderBinaries(baseDir_, bgfx::getRendererType(), shaderBinaryDir) ||
-        !registerShaderLoader(resources_, shaderBinaryDir)) {
+        !registerShaderLoader(resources_, shaderBinaryDir) ||
+        !registerTextureLoader(resources_, baseDir_)) {
         shutdown();
         return false;
     }
@@ -430,6 +432,7 @@ void RenderContext::shutdown() {
 
     if (bgfxInitialized_) {
         resources_.unregisterLoader<ShaderProgramRes>();
+        resources_.unregisterLoader<TextureRes>();
         bgfx::shutdown();
         bgfxInitialized_ = false;
     }
@@ -855,7 +858,10 @@ bool RenderContext::initializeImGui() {
     ImGui::SetCurrentContext(imguiContext_);
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
-    io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures;
+    io.BackendRendererName = "mineworld_bgfx";
+    auto& platform = ImGui::GetPlatformIO();
+    platform.Renderer_TextureMaxWidth = platform.Renderer_TextureMaxHeight = bgfx::getCaps()->limits.maxTextureSize;
     ImGui::StyleColorsDark();
     ImGui::GetStyle().Colors[ImGuiCol_Text] = ImVec4(1, 1, 1, 1);
     if (!ImGui_ImplGlfw_InitForOther(window_, true)) {
@@ -895,8 +901,7 @@ bool RenderContext::initializeImGui() {
                     fallbackFontData_.data(),
                     static_cast<int>(fallbackFontData_.size()),
                     config.fontSize,
-                    &fallbackFontConfig,
-                    io.Fonts->GetGlyphRangesChineseFull())) {
+                    &fallbackFontConfig)) {
                 logging::warn("Failed to load CJK fallback font from {}", fallbackFontPath.string());
                 fallbackFontData_.clear();
             }
@@ -907,35 +912,16 @@ bool RenderContext::initializeImGui() {
         io.Fonts->AddFontDefault();
     }
 
-    unsigned char* pixels = nullptr;
-    int fontWidth = 0;
-    int fontHeight = 0;
-    io.Fonts->GetTexDataAsRGBA32(&pixels, &fontWidth, &fontHeight);
-    bgfx::TextureHandle fontTexture = bgfx::createTexture2D(
-        static_cast<uint16_t>(fontWidth),
-        static_cast<uint16_t>(fontHeight),
-        false,
-        1,
-        bgfx::TextureFormat::RGBA8,
-        0,
-        bgfx::copy(pixels, static_cast<uint32_t>(fontWidth * fontHeight * 4)));
-    if (!bgfx::isValid(fontTexture)) {
-        logging::error("Failed to create ImGui font texture");
-        shutdownImGui();
-        return false;
-    }
-    imguiShader_.fontTexture = fontTexture.idx;
-
     bgfx::UniformHandle textureUniform = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
     if (!bgfx::isValid(textureUniform)) {
         logging::error("Failed to create ImGui texture uniform");
         shutdownImGui();
         return false;
     }
-    imguiShader_.textureUniform = textureUniform.idx;
+    imguiTextureUniform_ = textureUniform.idx;
 
-    imguiShader_.program = resources_.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"});
-    if (!imguiShader_.program) {
+    imguiProgram_ = resources_.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"});
+    if (!imguiProgram_) {
         shutdownImGui();
         return false;
     }
@@ -943,13 +929,18 @@ bool RenderContext::initializeImGui() {
 }
 
 void RenderContext::shutdownImGui() {
-    imguiShader_.program = {};
-    destroyHandle<bgfx::UniformHandle>(imguiShader_.textureUniform);
-    destroyHandle<bgfx::TextureHandle>(imguiShader_.fontTexture);
+    imguiProgram_ = {};
+    destroyHandle<bgfx::UniformHandle>(imguiTextureUniform_);
 
     if (imguiContext_) {
         ImGui::SetCurrentContext(imguiContext_);
         endFrame();
+        for (auto* texture : ImGui::GetPlatformIO().Textures) {
+            if (texture->RefCount == 1) imgui_texture::destroy(*texture);
+        }
+        auto& io = ImGui::GetIO();
+        io.BackendFlags &= ~(ImGuiBackendFlags_RendererHasVtxOffset | ImGuiBackendFlags_RendererHasTextures);
+        io.BackendRendererName = nullptr;
         if (ImGui::GetIO().BackendPlatformUserData) ImGui_ImplGlfw_Shutdown();
         ImGui::DestroyContext(imguiContext_);
         imguiContext_ = nullptr;
@@ -1347,7 +1338,13 @@ void RenderContext::renderCursorOverlay() {
 }
 
 void RenderContext::renderImGuiDrawData(ImDrawData* drawData) {
-    if (!drawData || drawData->CmdListsCount == 0) {
+    if (!drawData) return;
+    if (drawData->Textures) {
+        for (auto* texture : *drawData->Textures) {
+            if (!imgui_texture::update(*texture)) return;
+        }
+    }
+    if (drawData->CmdListsCount == 0) {
         return;
     }
 
@@ -1374,12 +1371,11 @@ void RenderContext::renderImGuiDrawData(ImDrawData* drawData) {
     bgfx::setViewTransform(kImGuiView, nullptr, projection);
     bgfx::touch(kImGuiView);
 
-    const auto* shader = resources_.get(imguiShader_.program);
+    const auto* shader = resources_.get(imguiProgram_);
     if (!shader) return;
     const bgfx::ProgramHandle program = shader->program;
-    const bgfx::TextureHandle fontTexture{imguiShader_.fontTexture};
-    const bgfx::UniformHandle textureUniform{imguiShader_.textureUniform};
-    if (!bgfx::isValid(program) || !bgfx::isValid(fontTexture) || !bgfx::isValid(textureUniform)) {
+    const bgfx::UniformHandle textureUniform{imguiTextureUniform_};
+    if (!bgfx::isValid(program) || !bgfx::isValid(textureUniform)) {
         return;
     }
 
@@ -1407,9 +1403,13 @@ void RenderContext::renderImGuiDrawData(ImDrawData* drawData) {
 
         for (const ImDrawCmd& command : cmdList->CmdBuffer) {
             if (command.UserCallback) {
+                if (command.UserCallback == ImGui::GetPlatformIO().DrawCallback_ResetRenderState) continue;
                 command.UserCallback(cmdList, &command);
                 continue;
             }
+
+            const auto texture = imgui_texture::resolve(resources_, command.GetTexID());
+            if (!bgfx::isValid(texture)) continue;
 
             ImVec4 clipRect;
             clipRect.x = (command.ClipRect.x - clipOffset.x) * clipScale.x;
@@ -1430,7 +1430,7 @@ void RenderContext::renderImGuiDrawData(ImDrawData* drawData) {
             const uint16_t scissorH = static_cast<uint16_t>(std::max(scissorY2 - scissorY1, 0.0f));
 
             bgfx::setScissor(scissorX, scissorY, scissorW, scissorH);
-            bgfx::setTexture(0, textureUniform, fontTexture);
+            bgfx::setTexture(0, textureUniform, texture);
             bgfx::setVertexBuffer(0, &vertexBuffer, command.VtxOffset, vertexCount - command.VtxOffset);
             bgfx::setIndexBuffer(&indexBuffer, command.IdxOffset, command.ElemCount);
             bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A | BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_SRC_ALPHA, BGFX_STATE_BLEND_INV_SRC_ALPHA) | BGFX_STATE_MSAA);

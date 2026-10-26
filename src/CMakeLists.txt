@@ -81,6 +81,7 @@ target_link_libraries(mineworld_core PUBLIC
     flatbuffers::flatbuffers
     glfw
     bgfx::bgfx
+    bgfx::bimg_decode
     imgui::imgui
     Tracy::TracyClient
     lz4::lz4

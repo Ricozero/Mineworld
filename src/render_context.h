@@ -76,12 +76,6 @@ private:
     enum class ProfilerMode { Hidden, Summary, Full, Count };
     // clang-format on
 
-    struct ImGuiShader {
-        Handle<ShaderProgramRes> program;
-        uint16_t fontTexture = 0xffff;
-        uint16_t textureUniform = 0xffff;
-    };
-
     // Init helpers
     bool loadShaders();
     void destroyShaders();
@@ -163,5 +157,6 @@ private:
     // ImGui
     ImGuiContext* imguiContext_ = nullptr;
     bool imguiFrameActive_ = false;
-    ImGuiShader imguiShader_;
+    Handle<ShaderProgramRes> imguiProgram_;
+    uint16_t imguiTextureUniform_ = 0xffff;
 };

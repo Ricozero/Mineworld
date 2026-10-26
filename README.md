@@ -11,6 +11,7 @@ Mineworld 是一个使用 C++20 开发的多人在线体素游戏实验项目
 - 基于 Asio、UDP 和 KCP 的可靠网络通信
 - 基于 FlatBuffers 的协议序列化、反序列化
 - 资源管理器，支持热加载
+- ImGui 多纹理绘制和动态字体贴图
 - 集成 Tracy 性能分析
 - 聊天、调试命令、输入历史
 - 选中方块、方块破坏、方块放置
@@ -71,8 +72,12 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 ## 计划
 
 - 方块纹理
-  - 纹理数组或贴图集
-  - mipmap
+  - shaderBackend 330
+  - 纹理数组，mipmap
+- imgui贴图
+  - 背景贴图
+- 错误贴图
+- 昼夜系统，光照方向
 - 源代码分文件夹
 
 ### 架构
@@ -82,7 +87,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 - Lua，Sol2，协程
 - 资源管理
   - 音乐，音效
-  - 贴图，模型
+  - 模型
   - 脚本
 - 区域Region概念
   - 实体查询
@@ -128,7 +133,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 客户端视野，避免cull grid过大
   - lastChunkPos写成哨兵
 - 多世界
-- 昼夜系统
 
 ### 网络
 
@@ -145,8 +149,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 - 环境光遮蔽
 - 方块光照传播算法
 - 光线追踪
-- ImGui动态纹理
-  - 删除GetGlyphRangesChineseFull
 
 ### 工具
 
