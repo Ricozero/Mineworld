@@ -4,8 +4,11 @@
 #include <filesystem>
 #include <fstream>
 
+#include "color_space.h"
 #include "imgui_texture.h"
 #include "test_support.h"
+#include "texture_array_resource.h"
+#include "texture_image.h"
 
 namespace {
 
@@ -123,6 +126,89 @@ TEST_F(TextureTest, DynamicTexturesCreateUpdateDestroyAndEncodeZeroIndex) {
         EXPECT_EQ(texture.Status, ImTextureStatus_Destroyed);
         EXPECT_EQ(texture.GetTexID(), ImTextureID_Invalid);
     }
+}
+
+TEST_F(TextureTest, ArraysKeepLayerSlotsForMissingWrongSizedAndBrokenFilesAcrossReload) {
+    writeImage(4, 4);
+    fs::copy_file(root_ / "image.tga", root_ / "valid.tga", fs::copy_options::overwrite_existing);
+    writeImage(2, 2);
+    fs::copy_file(root_ / "image.tga", root_ / "wrong.tga", fs::copy_options::overwrite_existing);
+    std::ofstream(root_ / "broken.tga") << "broken";
+    ResourceManager resources;
+    ASSERT_TRUE(registerTextureArrayLoader(resources, root_));
+    const TextureArrayDesc description{4, {"missing.tga", "valid.tga", "wrong.tga", "broken.tga"}};
+    const auto handle = resources.load<TextureArrayRes>("array", description);
+    ASSERT_NE(resources.get(handle), nullptr);
+    EXPECT_EQ(resources.get(handle)->layers, 5);
+    EXPECT_EQ(resources.get(handle)->size, 4);
+    EXPECT_EQ(resources.get(handle)->mips, 3);
+    const auto first = resources.get(handle)->texture;
+    fs::copy_file(root_ / "valid.tga", root_ / "missing.tga", fs::copy_options::overwrite_existing);
+    ASSERT_TRUE(resources.reloadAll());
+    EXPECT_EQ(resources.load<TextureArrayRes>("array", description), handle);
+    EXPECT_NE(resources.get(handle)->texture.idx, first.idx);
+    EXPECT_EQ(resources.get(handle)->layers, 5);
+    EXPECT_FALSE(resources.load<TextureArrayRes>("invalidSize", {3, {}}));
+    EXPECT_FALSE(resources.load<TextureArrayRes>("emptySize", {0, {}}));
+    TextureArrayDesc tooMany{4, {}};
+    tooMany.paths.resize(bgfx::getCaps()->limits.maxTextureLayers);
+    EXPECT_FALSE(resources.load<TextureArrayRes>("tooManyLayers", tooMany));
+    const auto errorOnly = resources.load<TextureArrayRes>("errorOnly", {4, {}});
+    ASSERT_NE(resources.get(errorOnly), nullptr);
+    EXPECT_EQ(resources.get(errorOnly)->layers, 1);
+    resources.unregisterLoader<TextureArrayRes>();
+    EXPECT_EQ(resources.get(handle), nullptr);
+}
+
+TEST(TextureImageTest, ErrorTextureHasFullLinearColorMipChainAndPreservesAlpha) {
+    auto image = makeErrorTexture(32);
+    EXPECT_EQ(image.pixels[0], 255);
+    EXPECT_EQ(image.pixels[15 * 4], 255);
+    EXPECT_EQ(image.pixels[16 * 4], 0);
+    EXPECT_EQ(image.pixels[(15 * 32) * 4], 255);
+    EXPECT_EQ(image.pixels[(16 * 32) * 4], 0);
+    EXPECT_EQ(image.pixels[(16 * 32 + 16) * 4], 255);
+    auto levels = generateTextureMips(std::move(image));
+    ASSERT_EQ(levels.size(), 6);
+    for (size_t mip = 0; mip < levels.size(); ++mip) {
+        EXPECT_EQ(levels[mip].width, 32 >> mip);
+        EXPECT_EQ(levels[mip].height, 32 >> mip);
+        EXPECT_EQ(levels[mip].pixels.size(), size_t(levels[mip].width) * levels[mip].height * 4);
+    }
+    EXPECT_NEAR(levels.back().pixels[0], 188, 1);
+    EXPECT_EQ(levels.back().pixels[1], 0);
+    EXPECT_NEAR(levels.back().pixels[2], 188, 1);
+    EXPECT_EQ(levels.back().pixels[3], 255);
+    TextureImage alpha{2, 2, {255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0}};
+    levels = generateTextureMips(std::move(alpha));
+    ASSERT_EQ(levels.size(), 2);
+    EXPECT_EQ(levels.back().pixels, (std::vector<uint8_t>{255, 0, 0, 64}));
+    EXPECT_TRUE(generateTextureMips({}).empty());
+}
+
+TEST(TextureImageTest, LinearDataMipsKeepLinearValuesAndAlpha) {
+    const TextureImage image{2, 2, {0, 0, 0, 128, 255, 255, 255, 128, 0, 0, 0, 128, 255, 255, 255, 128}};
+    const auto linear = generateTextureMips(image, false);
+    const auto srgb = generateTextureMips(image, true);
+    ASSERT_EQ(linear.size(), 2);
+    ASSERT_EQ(srgb.size(), 2);
+    EXPECT_EQ(linear.back().pixels, (std::vector<uint8_t>{128, 128, 128, 128}));
+    EXPECT_EQ(srgb.back().pixels, (std::vector<uint8_t>{188, 188, 188, 128}));
+}
+
+TEST(ColorSpaceTest, LiteralsAndPackedRgbaDecodeRgbWithoutChangingAlpha) {
+    const auto rgb = srgbColor(0.5f, 0.02f, 1.0f);
+    EXPECT_NEAR(rgb.r, 0.21404114f, 0.000001f);
+    EXPECT_NEAR(rgb.g, 0.00154799f, 0.000001f);
+    EXPECT_NEAR(rgb.b, 1.0f, 0.000001f);
+    const auto rgba = srgbColor(0.5f, 0.02f, 1.0f, 0.5f);
+    EXPECT_EQ(glm::vec3(rgba), rgb);
+    EXPECT_EQ(rgba.a, 0.5f);
+    const auto packed = srgbColor(0x80402080);
+    EXPECT_NEAR(packed.r, 0.21586050f, 0.000001f);
+    EXPECT_NEAR(packed.g, 0.05126946f, 0.000001f);
+    EXPECT_NEAR(packed.b, 0.01444384f, 0.000001f);
+    EXPECT_EQ(packed.a, 128.0f / 255.0f);
 }
 
 TEST_F(TextureTest, FontsUploadRequestedGlyphsAndGrowWithoutPrebuiltRanges) {

@@ -1,8 +1,9 @@
-$input v_color0
+$input v_color0, v_texcoord1
 
-#include <bgfx_shader.sh>
+#include <bgfx/bgfx_shader.sh>
 
 uniform vec4 u_chunkFade;
+SAMPLER2DARRAY(s_blockTextures, 0);
 
 float bayer2(vec2 pixel)
 {
@@ -22,5 +23,5 @@ void main()
     {
         discard;
     }
-    gl_FragColor = v_color0;
+    gl_FragColor = texture2DArray(s_blockTextures, v_texcoord1) * v_color0;
 }

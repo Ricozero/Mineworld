@@ -26,6 +26,8 @@ const bgfx::VertexLayout& chunkVertexLayout() {
         built.begin()
             .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Uint8, true)
             .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+            .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Uint8, true)
+            .add(bgfx::Attrib::TexCoord1, 1, bgfx::AttribType::Int16, true)
             .end();
         return built;
     }();
@@ -44,7 +46,11 @@ bool ChunkMeshPool::initialize() {
     }
 
     const bgfx::VertexLayout& layout = chunkVertexLayout();
-    if (layout.getStride() != sizeof(ChunkVertex) || layout.getOffset(bgfx::Attrib::Position) != offsetof(ChunkVertex, x) || layout.getOffset(bgfx::Attrib::Color0) != offsetof(ChunkVertex, abgr)) {
+    if (layout.getStride() != sizeof(ChunkVertex) ||
+        layout.getOffset(bgfx::Attrib::Position) != offsetof(ChunkVertex, x) ||
+        layout.getOffset(bgfx::Attrib::Color0) != offsetof(ChunkVertex, abgr) ||
+        layout.getOffset(bgfx::Attrib::TexCoord0) != offsetof(ChunkVertex, u) ||
+        layout.getOffset(bgfx::Attrib::TexCoord1) != offsetof(ChunkVertex, textureLayer)) {
         logging::error("Chunk vertex layout does not match ChunkVertex");
         shutdown();
         return false;

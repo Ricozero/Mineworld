@@ -8,7 +8,7 @@
 
 struct TextureDesc {
     std::filesystem::path path;
-    uint64_t flags = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+    uint64_t flags = BGFX_TEXTURE_SRGB | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
 
     bool operator==(const TextureDesc&) const = default;
 };

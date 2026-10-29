@@ -8,22 +8,12 @@
 #include <vector>
 
 #include "block.h"
+#include "block_visual.h"
 #include "chunk.h"
 #include "profiler.h"
 #include "voxel_world.h"
 
 namespace {
-
-constexpr glm::vec3 kBlockAlbedo[static_cast<size_t>(BlockType::Count)] = {
-    glm::vec3(0.0f),                 // Air
-    glm::vec3(0.48f, 0.50f, 0.53f),  // Stone
-    glm::vec3(0.26f, 0.17f, 0.10f),  // Dirt
-    glm::vec3(0.24f, 0.58f, 0.22f),  // Grass
-    glm::vec3(0.50f, 0.31f, 0.14f),  // Wood
-    glm::vec3(0.16f, 0.45f, 0.18f),  // Leaves
-    glm::vec3(0.20f, 0.42f, 0.85f),  // Water
-    glm::vec3(0.78f, 0.68f, 0.42f),  // Sand
-};
 
 const glm::vec3 kLightDirection = glm::normalize(glm::vec3(0.4f, 1.0f, 0.55f));
 constexpr float kAmbient = 0.3f;
@@ -234,25 +224,25 @@ ChunkFaceConnectivity computeFaceConnectivity(const RowMasks& air) {
     return connectivity;
 }
 
-using ShadedColorTable = std::array<std::array<uint32_t, 6>, static_cast<size_t>(BlockType::Count)>;
+using ShadedColorTable = std::array<uint32_t, 6>;
 
 const ShadedColorTable& shadedColorTable() {
     static const ShadedColorTable kTable = [] {
         ShadedColorTable built{};
-        for (size_t type = 0; type < built.size(); ++type) {
-            for (size_t face = 0; face < kFaces.size(); ++face) {
-                const float wrapped = glm::dot(glm::vec3(kFaces[face].normal), kLightDirection) * 0.5f + 0.5f;
-                const float shade = kAmbient + (1.0f - kAmbient) * wrapped;
-                built[type][face] = glm::packUnorm4x8(glm::vec4(kBlockAlbedo[type] * shade, 1.0f));
-            }
+        for (size_t face = 0; face < kFaces.size(); ++face) {
+            const float wrapped = glm::dot(glm::vec3(kFaces[face].normal), kLightDirection) * 0.5f + 0.5f;
+            const float shade = kAmbient + (1.0f - kAmbient) * wrapped;
+            built[face] = glm::packUnorm4x8(glm::vec4(glm::vec3(shade), 1.0f));
         }
         return built;
     }();
     return kTable;
 }
 
-void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t faceIndex, uint32_t color) {
-    for (const glm::ivec3& corner : kFaces[faceIndex].corners) {
+void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t faceIndex, uint32_t color, int16_t layer) {
+    constexpr std::array<std::array<uint8_t, 2>, 4> uv = {{{0, 1}, {0, 0}, {1, 0}, {1, 1}}};
+    for (size_t index = 0; index < 4; ++index) {
+        const auto& corner = kFaces[faceIndex].corners[index];
         const glm::ivec3 vertexPos = localPos + corner;
         vertices.push_back(ChunkVertex{
             static_cast<uint8_t>(vertexPos.x),
@@ -260,6 +250,9 @@ void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t 
             static_cast<uint8_t>(vertexPos.z),
             0,
             color,
+            uv[index][0],
+            uv[index][1],
+            layer,
         });
     }
 }
@@ -312,10 +305,9 @@ void buildChunkMesh(const VoxelWorld& voxelWorld, glm::ivec3 chunkPos, ChunkMesh
                 const auto bit = static_cast<uint16_t>(1u << x);
                 const BlockData block = chunk.getBlock(row * ChunkLayout::kSize + static_cast<size_t>(x));
                 assert(block.type < BlockType::Count);
-                const std::array<uint32_t, 6>& faceColors = colorTable[static_cast<size_t>(block.type)];
                 for (size_t face = 0; face < faceMasks.size(); ++face) {
                     if ((faceMasks[face][row] & bit) != 0) {
-                        appendFace(out.vertices, glm::ivec3(x, y, z), face, faceColors[face]);
+                        appendFace(out.vertices, glm::ivec3(x, y, z), face, colorTable[face], blockTextureLayer(block.type, face));
                     }
                 }
             }

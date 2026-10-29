@@ -4,4 +4,4 @@
 
 build/
 bin/
-shaders/include/
+shaders/include/bgfx/

@@ -18,6 +18,7 @@
 #include "orientation.h"
 #include "shader_resource.h"
 #include "text.h"
+#include "texture_array_resource.h"
 #include "texture_resource.h"
 
 class ClientChunkManager;
@@ -112,6 +113,8 @@ private:
     Handle<ShaderProgramRes> unlitShader_;
     Handle<ShaderProgramRes> chunkShader_;
     uint16_t chunkFadeUniform_ = 0xffff;
+    Handle<TextureArrayRes> blockTextures_;
+    uint16_t blockTextureUniform_ = 0xffff;
 
     // Camera
     glm::vec3 cameraPosition_{8.0f, 6.0f, 24.0f};

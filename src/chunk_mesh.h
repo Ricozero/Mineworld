@@ -18,8 +18,11 @@ struct ChunkVertex {
     uint8_t z = 0;
     uint8_t positionPadding = 0;
     uint32_t abgr = 0xff000000u;
+    uint8_t u = 0;
+    uint8_t v = 0;
+    int16_t textureLayer = 0;
 };
-static_assert(sizeof(ChunkVertex) == 8, "ChunkVertex must match the packed bgfx vertex layout");
+static_assert(sizeof(ChunkVertex) == 12, "ChunkVertex must match the packed bgfx vertex layout");
 
 using ChunkFaceConnectivity = std::array<uint8_t, 6>;
 constexpr uint8_t kAllFaces = 0x3Fu;

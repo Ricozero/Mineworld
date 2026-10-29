@@ -6,6 +6,7 @@
 #include <queue>
 #include <vector>
 
+#include "block_visual.h"
 #include "chunk_mesh.h"
 #include "chunk_test_support.h"
 #include "voxel_world.h"
@@ -102,17 +103,6 @@ uint32_t referenceConnectivity(const std::array<uint8_t, kBlockCount>& air) {
     return mask;
 }
 
-constexpr glm::vec3 kBlockAlbedo[static_cast<size_t>(BlockType::Count)] = {
-    glm::vec3(0.0f),                 // Air
-    glm::vec3(0.48f, 0.50f, 0.53f),  // Stone
-    glm::vec3(0.26f, 0.17f, 0.10f),  // Dirt
-    glm::vec3(0.24f, 0.58f, 0.22f),  // Grass
-    glm::vec3(0.50f, 0.31f, 0.14f),  // Wood
-    glm::vec3(0.16f, 0.45f, 0.18f),  // Leaves
-    glm::vec3(0.20f, 0.42f, 0.85f),  // Water
-    glm::vec3(0.78f, 0.68f, 0.42f),  // Sand
-};
-
 constexpr std::array<std::array<glm::ivec3, 4>, 6> kFaceCorners = {{
     {glm::ivec3(1, 0, 0), glm::ivec3(1, 1, 0), glm::ivec3(1, 1, 1), glm::ivec3(1, 0, 1)},
     {glm::ivec3(0, 0, 1), glm::ivec3(0, 1, 1), glm::ivec3(0, 1, 0), glm::ivec3(0, 0, 0)},
@@ -122,12 +112,12 @@ constexpr std::array<std::array<glm::ivec3, 4>, 6> kFaceCorners = {{
     {glm::ivec3(0, 0, 0), glm::ivec3(0, 1, 0), glm::ivec3(1, 1, 0), glm::ivec3(1, 0, 0)},
 }};
 
-uint32_t referenceFaceColor(BlockType type, int face) {
+uint32_t referenceFaceColor(int face) {
     const glm::vec3 lightDirection = glm::normalize(glm::vec3(0.4f, 1.0f, 0.55f));
     constexpr float kAmbient = 0.3f;
     const float wrapped = glm::dot(glm::vec3(kChunkFaceOffsets[face]), lightDirection) * 0.5f + 0.5f;
     const float shade = kAmbient + (1.0f - kAmbient) * wrapped;
-    return glm::packUnorm4x8(glm::vec4(kBlockAlbedo[static_cast<size_t>(type)] * shade, 1.0f));
+    return glm::packUnorm4x8(glm::vec4(glm::vec3(shade), 1.0f));
 }
 
 BlockData blockAcross(const VoxelWorld& world, glm::ivec3 chunkPos, glm::ivec3 localPos) {
@@ -163,12 +153,14 @@ std::vector<ChunkVertex> referenceMesh(const VoxelWorld& world, glm::ivec3 chunk
                     if (blockAcross(world, chunkPos, localPos + kChunkFaceOffsets[face]).type != BlockType::Air) {
                         continue;
                     }
-                    const uint32_t color = referenceFaceColor(block.type, face);
-                    for (const glm::ivec3& corner : kFaceCorners[static_cast<size_t>(face)]) {
+                    const uint32_t color = referenceFaceColor(face);
+                    constexpr uint8_t uv[4][2] = {{0, 1}, {0, 0}, {1, 0}, {1, 1}};
+                    for (size_t index = 0; index < 4; ++index) {
+                        const auto& corner = kFaceCorners[static_cast<size_t>(face)][index];
                         const glm::ivec3 vertexPos = localPos + corner;
                         vertices.push_back(ChunkVertex{static_cast<uint8_t>(vertexPos.x),
                                                        static_cast<uint8_t>(vertexPos.y),
-                                                       static_cast<uint8_t>(vertexPos.z), 0, color});
+                                                       static_cast<uint8_t>(vertexPos.z), 0, color, uv[index][0], uv[index][1], blockTextureLayer(block.type, face)});
                     }
                 }
             }
@@ -202,12 +194,14 @@ ChunkFaceConnectivity referenceMeshConnectivity(const VoxelWorld& world, glm::iv
     return connectivityFromMask(referenceConnectivity(air));
 }
 
-using MeshQuad = std::array<uint64_t, 4>;
+using EncodedVertex = std::array<uint64_t, 2>;
+using MeshQuad = std::array<EncodedVertex, 4>;
 
-uint64_t encodeVertex(const ChunkVertex& vertex) {
-    return static_cast<uint64_t>(vertex.x) | (static_cast<uint64_t>(vertex.y) << 8) |
-           (static_cast<uint64_t>(vertex.z) << 16) | (static_cast<uint64_t>(vertex.positionPadding) << 24) |
-           (static_cast<uint64_t>(vertex.abgr) << 32);
+EncodedVertex encodeVertex(const ChunkVertex& vertex) {
+    return {static_cast<uint64_t>(vertex.x) | (static_cast<uint64_t>(vertex.y) << 8) |
+                (static_cast<uint64_t>(vertex.z) << 16) | (static_cast<uint64_t>(vertex.positionPadding) << 24) |
+                (static_cast<uint64_t>(vertex.abgr) << 32),
+            static_cast<uint64_t>(vertex.u) | (static_cast<uint64_t>(vertex.v) << 8) | (static_cast<uint64_t>(vertex.textureLayer) << 16)};
 }
 
 std::vector<MeshQuad> sortedQuads(const std::vector<ChunkVertex>& vertices) {
@@ -339,6 +333,34 @@ TEST(ChunkMeshTest, MatchesReferenceMesher) {
                 }
             }
             ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "random chunk"));
+        }
+    }
+}
+
+TEST(ChunkMeshTest, GrassAndWoodSelectFaceTexturesWithUprightSideUVs) {
+    EXPECT_EQ(blockTextureLayer(BlockType::Count, 0), 0);
+    EXPECT_EQ(blockTextureLayer(BlockType::Stone, 6), 0);
+    for (const auto type : {BlockType::Grass, BlockType::Wood}) {
+        VoxelWorld world;
+        std::array<BlockData, kBlockCount> blocks{};
+        blocks[blockIndex(8, 8, 8)] = BlockData{type};
+        loadPalette(world, {}, blocks);
+        ChunkMesh mesh;
+        buildChunkMesh(world, {}, mesh);
+        ASSERT_EQ(mesh.vertices.size(), 24);
+        const int16_t side = static_cast<int16_t>(type == BlockType::Grass ? BlockTexture::GrassSide : BlockTexture::WoodSide);
+        const int16_t top = static_cast<int16_t>(type == BlockType::Grass ? BlockTexture::GrassTop : BlockTexture::WoodTop);
+        const int16_t bottom = static_cast<int16_t>(type == BlockType::Grass ? BlockTexture::Dirt : BlockTexture::WoodTop);
+        for (size_t face = 0; face < 6; ++face) {
+            const int16_t expected = face == 2 ? top : face == 3 ? bottom
+                                                                 : side;
+            for (size_t vertex = 0; vertex < 4; ++vertex) {
+                const auto& value = mesh.vertices[face * 4 + vertex];
+                EXPECT_EQ(value.textureLayer, expected);
+                EXPECT_LE(value.u, 1);
+                EXPECT_LE(value.v, 1);
+                if (face != 2 && face != 3) EXPECT_EQ(value.v, value.y == 9 ? 0 : 1);
+            }
         }
     }
 }

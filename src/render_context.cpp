@@ -31,10 +31,12 @@
 #include <vector>
 
 #include "actor_world.h"
+#include "block_visual.h"
 #include "chunk_culler.h"
 #include "chunk_layout.h"
 #include "chunk_mesh_pool.h"
 #include "client_chunk_manager.h"
+#include "color_space.h"
 #include "config.h"
 #include "entity.h"
 #include "imgui_texture.h"
@@ -49,6 +51,8 @@ namespace {
 
 constexpr bgfx::ViewId kMainView = 0;
 constexpr bgfx::ViewId kImGuiView = 1;
+constexpr uint8_t kMenuClearColor = 0;
+constexpr uint8_t kSkyClearColor = 1;
 constexpr uint32_t kDepthLast = std::numeric_limits<uint32_t>::max();
 constexpr size_t kBoxVertexCount = 24;
 constexpr size_t kPlayerModelVertexCount = kBoxVertexCount * 2;
@@ -67,7 +71,7 @@ uint32_t depthSortKey(float distanceSq) {
 }
 
 uint32_t bgfxResetFlags() {
-    return AppConfig::instance().vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE;
+    return BGFX_RESET_SRGB_BACKBUFFER | (AppConfig::instance().vsync ? BGFX_RESET_VSYNC : BGFX_RESET_NONE);
 }
 
 template <typename Handle>
@@ -162,7 +166,7 @@ void addHeadBox(MeshBuilder& mesh, glm::vec3 neckPosition, glm::vec3 localCenter
         v[i] = neckPosition + basis.transform(local[i]);
     }
 
-    const glm::vec3 faceColor(0.95f, 0.12f, 0.10f);
+    static const glm::vec3 faceColor = srgbColor(0.95f, 0.12f, 0.10f);
     addQuad(mesh, {{v[0], v[3], v[2], v[1]}}, color * 0.65f);
     addQuad(mesh, {{v[4], v[5], v[6], v[7]}}, color * 0.90f);
     addQuad(mesh, {{v[0], v[1], v[5], v[4]}}, color * 0.55f);
@@ -382,10 +386,16 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
     }
     bgfxInitialized_ = true;
 
+    const glm::vec4 menuClearColor = srgbColor(0x1b2533ff);
+    bgfx::setPaletteColor(kMenuClearColor, menuClearColor.r, menuClearColor.g, menuClearColor.b, menuClearColor.a);
+    const glm::vec4 skyClearColor = srgbColor(0x87bdf2ff);
+    bgfx::setPaletteColor(kSkyClearColor, skyClearColor.r, skyClearColor.g, skyClearColor.b, skyClearColor.a);
+
     std::filesystem::path shaderBinaryDir;
     if (!prepareShaderBinaries(baseDir_, bgfx::getRendererType(), shaderBinaryDir) ||
         !registerShaderLoader(resources_, shaderBinaryDir) ||
-        !registerTextureLoader(resources_, baseDir_)) {
+        !registerTextureLoader(resources_, baseDir_) ||
+        !registerTextureArrayLoader(resources_, baseDir_)) {
         shutdown();
         return false;
     }
@@ -402,6 +412,17 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
         .end();
 
     if (!loadShaders()) {
+        shutdown();
+        return false;
+    }
+
+    TextureArrayDesc blockTextureDescription;
+    blockTextureDescription.size = kBlockTextureSize;
+    for (size_t layer = 1; layer < kBlockTextureFiles.size(); ++layer) {
+        blockTextureDescription.paths.push_back(std::filesystem::path("../textures/blocks") / kBlockTextureFiles[layer]);
+    }
+    blockTextures_ = resources_.load<TextureArrayRes>("blocks", blockTextureDescription);
+    if (!blockTextures_) {
         shutdown();
         return false;
     }
@@ -433,6 +454,7 @@ void RenderContext::shutdown() {
     if (bgfxInitialized_) {
         resources_.unregisterLoader<ShaderProgramRes>();
         resources_.unregisterLoader<TextureRes>();
+        resources_.unregisterLoader<TextureArrayRes>();
         bgfx::shutdown();
         bgfxInitialized_ = false;
     }
@@ -479,7 +501,7 @@ RenderContext::StartMenuAction RenderContext::renderStartMenu(char* addressBuffe
     releaseMouse();
 
     bgfx::setViewRect(kMainView, 0, 0, static_cast<uint16_t>(framebufferWidth_), static_cast<uint16_t>(framebufferHeight_));
-    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x1b2533ff, 1.0f, 0);
+    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 1.0f, 0, kMenuClearColor);
     bgfx::touch(kMainView);
 
     StartMenuAction action = StartMenuAction::None;
@@ -533,7 +555,7 @@ RenderContext::ConnectingAction RenderContext::renderConnecting(const std::strin
     releaseMouse();
 
     bgfx::setViewRect(kMainView, 0, 0, static_cast<uint16_t>(framebufferWidth_), static_cast<uint16_t>(framebufferHeight_));
-    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x1b2533ff, 1.0f, 0);
+    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 1.0f, 0, kMenuClearColor);
     bgfx::touch(kMainView);
 
     ConnectingAction action = ConnectingAction::None;
@@ -714,7 +736,7 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
 
     bgfx::setViewMode(kMainView, bgfx::ViewMode::DepthAscending);
     bgfx::setViewRect(kMainView, 0, 0, static_cast<uint16_t>(framebufferWidth_), static_cast<uint16_t>(framebufferHeight_));
-    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 0x87bdf2ff, 1.0f, 0);
+    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 1.0f, 0, kSkyClearColor);
 
     const glm::vec3 target = cameraPosition_ + cameraBasis().forward;
     const bx::Vec3 eye(cameraPosition_.x, cameraPosition_.y, cameraPosition_.z);
@@ -833,13 +855,18 @@ bool RenderContext::loadShaders() {
         return false;
     }
     chunkFadeUniform_ = fadeUniform.idx;
+    const auto textureUniform = bgfx::createUniform("s_blockTextures", bgfx::UniformType::Sampler);
+    if (!bgfx::isValid(textureUniform)) return false;
+    blockTextureUniform_ = textureUniform.idx;
     return true;
 }
 
 void RenderContext::destroyShaders() {
     unlitShader_ = {};
     chunkShader_ = {};
+    blockTextures_ = {};
     destroyHandle<bgfx::UniformHandle>(chunkFadeUniform_);
+    destroyHandle<bgfx::UniformHandle>(blockTextureUniform_);
 }
 
 bool RenderContext::reloadResources() {
@@ -965,7 +992,8 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
 
     const auto* unlit = resources_.get(unlitShader_);
     const auto* chunk = resources_.get(chunkShader_);
-    if (!unlit || !chunk) return;
+    const auto* textures = resources_.get(blockTextures_);
+    if (!unlit || !chunk || !textures) return;
     const bgfx::ProgramHandle unlitProgram = unlit->program;
     const bgfx::ProgramHandle chunkProgram = chunk->program;
     const ChunkRenderView renderData = chunkManager.renderData();
@@ -1003,6 +1031,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 const float t = std::clamp(elapsedSeconds / kChunkFadeDuration.count(), 0.0f, 1.0f);
                 const float fade[4] = {t * t * (3.0f - 2.0f * t), 0.0f, 0.0f, 0.0f};
                 bgfx::setUniform(bgfx::UniformHandle{chunkFadeUniform_}, fade);
+                bgfx::setTexture(0, bgfx::UniformHandle{blockTextureUniform_}, textures->texture);
 
                 float model[16];
                 bx::mtxTranslate(model, static_cast<float>(chunkPos.x * ChunkLayout::kSize), static_cast<float>(chunkPos.y * ChunkLayout::kSize), static_cast<float>(chunkPos.z * ChunkLayout::kSize));
@@ -1048,7 +1077,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 entityBatch.indices.clear();
             }
             const auto& transform = view.get<TransformComponent>(entity);
-            const glm::vec3 color(meshComp.color.r, meshComp.color.g, meshComp.color.b);
+            const glm::vec3 color(meshComp.color);
             if (actorModel) {
                 addPlayerModel(entityBatch, transform, color);
             } else {
@@ -1066,13 +1095,13 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
         if (blockSelection_) {
             MeshBuilder selectionMesh;
             const glm::vec3 min = glm::vec3(blockSelection_->blockPos) - glm::vec3(0.002f);
-            addLineBox(selectionMesh, min, glm::vec3(blockSelection_->blockPos) + glm::vec3(1.002f), glm::vec3(1.0f));
+            addLineBox(selectionMesh, min, glm::vec3(blockSelection_->blockPos) + glm::vec3(1.002f), srgbColor(1.0f, 1.0f, 1.0f));
             submitLineBatch(selectionMesh, unlitProgram.idx, kDepthLast);
         }
 
         if (showChunkBorders_) {
             MeshBuilder lineBatch;
-            const glm::vec3 borderColor(1.0f, 0.92f, 0.25f);
+            static const glm::vec3 borderColor = srgbColor(1.0f, 0.92f, 0.25f);
             const glm::ivec3 cameraChunk = ChunkLayout::worldToChunk(cameraPosition_);
             for (const DrawableChunk& chunk : chunks) {
                 const glm::ivec3 offset = glm::abs(chunk.chunkPos - cameraChunk);

@@ -10,34 +10,40 @@ configure_file(${CMAKE_SOURCE_DIR}/config.ini ${CMAKE_SOURCE_DIR}/bin/config.ini
 
 # Package the runtime shader compiler
 get_target_property(MINEWORLD_SHADERC_LOCATION bgfx::shaderc IMPORTED_LOCATION)
+
 if(NOT MINEWORLD_SHADERC_LOCATION)
     get_target_property(MINEWORLD_SHADERC_CONFIGS bgfx::shaderc IMPORTED_CONFIGURATIONS)
+
     foreach(config ${MINEWORLD_SHADERC_CONFIGS})
         get_target_property(MINEWORLD_SHADERC_LOCATION bgfx::shaderc IMPORTED_LOCATION_${config})
+
         if(MINEWORLD_SHADERC_LOCATION)
             break()
         endif()
     endforeach()
 endif()
+
 if(NOT MINEWORLD_SHADERC_LOCATION)
     message(FATAL_ERROR "Cannot locate the runtime shader compiler")
 endif()
+
 get_filename_component(MINEWORLD_SHADER_TOOL_DIR "${MINEWORLD_SHADERC_LOCATION}" DIRECTORY)
 file(GLOB MINEWORLD_SHADER_TOOL_DLLS CONFIGURE_DEPENDS "${MINEWORLD_SHADER_TOOL_DIR}/*.dll")
 file(GLOB MINEWORLD_SHADER_HEADERS CONFIGURE_DEPENDS "${BGFX_SHADER_INCLUDE_PATH}/*.sh")
+
 if(NOT MINEWORLD_SHADER_HEADERS)
     message(FATAL_ERROR "Cannot locate bgfx shader headers in ${BGFX_SHADER_INCLUDE_PATH}")
 endif()
 
 add_custom_target(mineworld_shader_tools
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        "$<TARGET_FILE_DIR:mineworld>/tools/bgfx"
-        "${CMAKE_SOURCE_DIR}/shaders/include"
+    "$<TARGET_FILE_DIR:mineworld>/tools/bgfx"
+    "${CMAKE_SOURCE_DIR}/shaders/include/bgfx"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        "$<TARGET_FILE:bgfx::shaderc>" ${MINEWORLD_SHADER_TOOL_DLLS}
-        "$<TARGET_FILE_DIR:mineworld>/tools/bgfx"
+    "$<TARGET_FILE:bgfx::shaderc>" ${MINEWORLD_SHADER_TOOL_DLLS}
+    "$<TARGET_FILE_DIR:mineworld>/tools/bgfx"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${MINEWORLD_SHADER_HEADERS} "${CMAKE_SOURCE_DIR}/shaders/include"
+    ${MINEWORLD_SHADER_HEADERS} "${CMAKE_SOURCE_DIR}/shaders/include/bgfx"
     VERBATIM
 )
 add_dependencies(mineworld mineworld_shader_tools)

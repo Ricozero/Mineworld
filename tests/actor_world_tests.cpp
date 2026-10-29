@@ -57,4 +57,22 @@ TEST(ActorWorldTest, InvalidNamesPreserveExistingNamesAndDoNotCreateEntities) {
     EXPECT_EQ(world.getEntity(2), entt::entity(entt::null));
 }
 
+TEST(ActorWorldTest, MeshColorsAreLinearAtCreation) {
+    ActorWorld world;
+    const auto player = world.createPlayer(1, "", std::nullopt, {}, PlayerMode::Survival);
+    const auto robot = world.createRobot(2, "", {});
+    ASSERT_NE(player, kNullEntity);
+    ASSERT_NE(robot, kNullEntity);
+    const auto& playerColor = world.registry().get<MeshComponent>(player).color;
+    const auto& robotColor = world.registry().get<MeshComponent>(robot).color;
+    EXPECT_NEAR(playerColor.r, 0.02721178f, 0.000001f);
+    EXPECT_NEAR(playerColor.g, 0.14731899f, 0.000001f);
+    EXPECT_NEAR(playerColor.b, 0.69207106f, 0.000001f);
+    EXPECT_EQ(playerColor.a, 1.0f);
+    EXPECT_NEAR(robotColor.r, 0.69207106f, 0.000001f);
+    EXPECT_NEAR(robotColor.g, 0.08353513f, 0.000001f);
+    EXPECT_NEAR(robotColor.b, 0.03310477f, 0.000001f);
+    EXPECT_EQ(robotColor.a, 1.0f);
+}
+
 }  // namespace

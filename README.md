@@ -4,15 +4,16 @@ Mineworld 是一个使用 C++20 开发的多人在线体素游戏实验项目
 
 ## 已实现功能
 
-- 支持本地游戏、远程游戏、无窗口客户端和专用服务器
-- 基于 16×16×16 区块的体素世界、基础地形生成和多人同步
-- 基于 EnTT 的玩家、机器人和物理实体
-- 基于 bgfx、GLFW 和 ImGui 的渲染及界面
-- 基于 Asio、UDP 和 KCP 的可靠网络通信
+- 本地游戏、远程游戏、无窗口客户端、专用服务器
+- 基于 16×16×16 区块的体素世界、基础地形生成、多人同步
+- 基于 EnTT 的玩家、机器人、物理实体
+- 基于 bgfx、GLFW、ImGui 的渲染及界面
+- 基于 Asio、UDP、KCP 的可靠网络通信
 - 基于 FlatBuffers 的协议序列化、反序列化
+- Tracy 性能分析
 - 资源管理器，支持热加载
-- ImGui 多纹理绘制和动态字体贴图
-- 集成 Tracy 性能分析
+- ImGui 纹理、动态字体贴图
+- 方块纹理数组、Mipmap
 - 聊天、调试命令、输入历史
 - 选中方块、方块破坏、方块放置
 - 生存、创造、旁观模式
@@ -71,10 +72,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-- 方块纹理
-  - shaderBackend 330
-  - 纹理数组，mipmap
-- 错误贴图
 - 昼夜系统，光照方向
 - 源代码分文件夹
 
@@ -111,7 +108,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 区块LOD，优化draw call
   - 区块边界用颜色表示不同加载状态
 - 方块
-  - 24旋转态
+  - 朝向顺序对应面顺序，增加24旋转态
   - 定义数据化
   - 非方形方块
   - 几何LOD

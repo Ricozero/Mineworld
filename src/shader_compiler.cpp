@@ -34,7 +34,7 @@ ShaderBackend shaderBackend(bgfx::RendererType::Enum renderer) {
         case bgfx::RendererType::Direct3D12:
             return {"dx11", "s_5_0", "windows"};
         case bgfx::RendererType::OpenGL:
-            return {"glsl", "120", platform};
+            return {"glsl", "150", platform};
         case bgfx::RendererType::OpenGLES:
             return {"essl", "300_es", platform};
         case bgfx::RendererType::Vulkan:

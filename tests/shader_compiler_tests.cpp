@@ -34,7 +34,11 @@ protected:
         fs::create_directories(exeDir_ / "shaders");
         fs::copy(fs::path(MINEWORLD_TEST_ROOT) / "shaders", root_ / "shaders", fs::copy_options::recursive);
         fs::copy(fs::path(MINEWORLD_SHADER_TOOL_DIR) / "tools/bgfx", exeDir_ / "tools/bgfx", fs::copy_options::recursive);
-        ASSERT_TRUE(fs::is_regular_file(root_ / "shaders/include/bgfx_shader.sh"));
+        ASSERT_TRUE(fs::is_regular_file(root_ / "shaders/include/color_space.sh"));
+        ASSERT_TRUE(fs::is_regular_file(root_ / "shaders/include/bgfx/bgfx_shader.sh"));
+        ASSERT_TRUE(fs::is_regular_file(root_ / "shaders/include/bgfx/bgfx_compute.sh"));
+        ASSERT_FALSE(fs::exists(root_ / "shaders/include/bgfx_shader.sh"));
+        ASSERT_FALSE(fs::exists(root_ / "shaders/include/bgfx_compute.sh"));
         oldTime_ = fs::file_time_type::clock::now() - std::chrono::hours(24);
         for (const auto& entry : fs::recursive_directory_iterator(root_)) {
             if (entry.is_regular_file()) fs::last_write_time(entry.path(), oldTime_);
@@ -156,14 +160,17 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     const uint16_t initialUniforms = bgfx::getStats()->numUniforms;
     const auto fadeUniform = bgfx::createUniform("u_chunkFade", bgfx::UniformType::Vec4);
     const auto textureUniform = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
+    const auto blockUniform = bgfx::createUniform("s_blockTextures", bgfx::UniformType::Sampler);
     struct Uniforms {
         bgfx::UniformHandle fade;
         bgfx::UniformHandle texture;
+        bgfx::UniformHandle blocks;
         ~Uniforms() {
             bgfx::destroy(fade);
             bgfx::destroy(texture);
+            bgfx::destroy(blocks);
         }
-    } uniforms{fadeUniform, textureUniform};
+    } uniforms{fadeUniform, textureUniform, blockUniform};
     ASSERT_TRUE(registerShaderLoader(resources, binaryDir));
     const auto unlit = resources.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"});
     const auto chunk = resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
@@ -200,7 +207,7 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     bgfx::frame();
     bgfx::frame();
     EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
-    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 2);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 3);
     bgfx::UniformInfo fadeInfo;
     bgfx::UniformInfo textureInfo;
     bgfx::getUniformInfo(fadeUniform, fadeInfo);
@@ -224,7 +231,7 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     bgfx::frame();
     EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms);
     EXPECT_EQ(bgfx::getStats()->numShaders, initialShaders);
-    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 2);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 3);
 }
 
 TEST_F(ShaderCompilerTest, OneNewerSourceRebuildsAllAndLeavesOtherBackendUntouched) {
@@ -257,7 +264,8 @@ TEST_F(ShaderCompilerTest, MissingAndEmptyBinaryAndSharedInputsRebuildAll) {
     }
     std::ofstream(root_ / "shaders/common.sc") << "// shared shader input\n";
     std::ofstream(root_ / "shaders/common.sh") << "// shared shader header\n";
-    for (const auto& shared : {root_ / "shaders/varying.def.sc", root_ / "shaders/common.sc", root_ / "shaders/common.sh", root_ / "shaders/include/bgfx_shader.sh"}) {
+    for (const auto& shared : {root_ / "shaders/varying.def.sc", root_ / "shaders/common.sc", root_ / "shaders/common.sh",
+                               root_ / "shaders/include/color_space.sh", root_ / "shaders/include/bgfx/bgfx_shader.sh", root_ / "shaders/include/bgfx/bgfx_compute.sh"}) {
         ageBinaries(binaryDir);
         fs::last_write_time(shared, fs::file_time_type::clock::now());
         ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));

@@ -1,5 +1,6 @@
 #include "actor_world.h"
 
+#include "color_space.h"
 #include "text.h"
 
 namespace {
@@ -51,7 +52,7 @@ entt::entity ActorWorld::createPlayer(ActorId id, std::string_view name, std::op
     setName(entity, name);
     registry_.emplace<PlayerComponent>(entity);
     registry_.emplace<ControllerInputComponent>(entity).playerMode = mode;
-    registry_.emplace<MeshComponent>(entity, glm::vec4(0.18f, 0.42f, 0.85f, 1.0f));
+    registry_.emplace<MeshComponent>(entity, srgbColor(0.18f, 0.42f, 0.85f, 1.0f));
     if (sessionId) {
         registry_.emplace<SessionComponent>(entity, *sessionId);
     }
@@ -71,7 +72,7 @@ entt::entity ActorWorld::createRobot(ActorId id, std::string_view name, glm::vec
     registry_.emplace<RobotComponent>(entity);
     registry_.emplace<RandomMovementComponent>(entity);
     registry_.emplace<ControllerInputComponent>(entity);
-    registry_.emplace<MeshComponent>(entity, glm::vec4(0.85f, 0.32f, 0.20f, 1.0f));
+    registry_.emplace<MeshComponent>(entity, srgbColor(0.85f, 0.32f, 0.20f, 1.0f));
     return entity;
 }
 

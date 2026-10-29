@@ -69,7 +69,7 @@ bool update(ImTextureData& texture) {
         return false;
     }
     if (texture.Status == ImTextureStatus_WantCreate) {
-        uint64_t kFlags = BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+        uint64_t kFlags = BGFX_TEXTURE_SRGB | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
         const auto handle = bgfx::createTexture2D(static_cast<uint16_t>(texture.Width), static_cast<uint16_t>(texture.Height), false, 1, bgfx::TextureFormat::RGBA8, kFlags);
         if (!bgfx::isValid(handle)) {
             logging::error("Failed to create ImGui texture");
