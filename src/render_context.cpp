@@ -46,6 +46,7 @@
 #include "shader_compiler.h"
 #include "text.h"
 #include "utils.h"
+#include "world_lighting.h"
 
 namespace {
 
@@ -105,11 +106,12 @@ struct MeshBuilder {
     std::vector<uint16_t> indices;
 };
 
-void addQuad(MeshBuilder& mesh, const std::array<glm::vec3, 4>& corners, glm::vec3 color) {
+void addQuad(MeshBuilder& mesh, const std::array<glm::vec3, 4>& corners, glm::vec3 worldNormal, glm::vec3 color) {
     assert(mesh.vertices.size() + 4 <= kMaxBatchVertices);
 
     const auto start = static_cast<uint16_t>(mesh.vertices.size());
-    const uint32_t packedColor = glm::packUnorm4x8(glm::vec4(color, 1.0f));
+    const float shade = world_lighting::shade(worldNormal);
+    const uint32_t packedColor = glm::packUnorm4x8(glm::vec4(color * shade, 1.0f));
     for (const glm::vec3& corner : corners) {
         mesh.vertices.push_back(PosColorVertex{corner.x, corner.y, corner.z, packedColor});
     }
@@ -140,12 +142,12 @@ void addOrientedBox(MeshBuilder& mesh, glm::vec3 center, glm::vec3 halfSize, flo
         v[i] = center + basis.transform(local[i]);
     }
 
-    addQuad(mesh, {{v[0], v[3], v[2], v[1]}}, color * 0.65f);
-    addQuad(mesh, {{v[4], v[5], v[6], v[7]}}, color * 0.90f);
-    addQuad(mesh, {{v[0], v[1], v[5], v[4]}}, color * 0.55f);
-    addQuad(mesh, {{v[3], v[7], v[6], v[2]}}, color);
-    addQuad(mesh, {{v[1], v[2], v[6], v[5]}}, color * 0.82f);
-    addQuad(mesh, {{v[0], v[4], v[7], v[3]}}, color * 0.72f);
+    addQuad(mesh, {{v[0], v[3], v[2], v[1]}}, -basis.right, color);
+    addQuad(mesh, {{v[4], v[5], v[6], v[7]}}, basis.right, color);
+    addQuad(mesh, {{v[0], v[1], v[5], v[4]}}, -basis.up, color);
+    addQuad(mesh, {{v[3], v[7], v[6], v[2]}}, basis.up, color);
+    addQuad(mesh, {{v[1], v[2], v[6], v[5]}}, basis.forward, color);
+    addQuad(mesh, {{v[0], v[4], v[7], v[3]}}, -basis.forward, color);
 }
 
 void addHeadBox(MeshBuilder& mesh, glm::vec3 neckPosition, glm::vec3 localCenter, glm::vec3 halfSize, float yawDegrees, float pitchDegrees, glm::vec3 color) {
@@ -167,12 +169,12 @@ void addHeadBox(MeshBuilder& mesh, glm::vec3 neckPosition, glm::vec3 localCenter
     }
 
     static const glm::vec3 faceColor = srgbColor(0.95f, 0.12f, 0.10f);
-    addQuad(mesh, {{v[0], v[3], v[2], v[1]}}, color * 0.65f);
-    addQuad(mesh, {{v[4], v[5], v[6], v[7]}}, color * 0.90f);
-    addQuad(mesh, {{v[0], v[1], v[5], v[4]}}, color * 0.55f);
-    addQuad(mesh, {{v[3], v[7], v[6], v[2]}}, color);
-    addQuad(mesh, {{v[1], v[2], v[6], v[5]}}, faceColor);
-    addQuad(mesh, {{v[0], v[4], v[7], v[3]}}, color * 0.72f);
+    addQuad(mesh, {{v[0], v[3], v[2], v[1]}}, -basis.right, color);
+    addQuad(mesh, {{v[4], v[5], v[6], v[7]}}, basis.right, color);
+    addQuad(mesh, {{v[0], v[1], v[5], v[4]}}, -basis.up, color);
+    addQuad(mesh, {{v[3], v[7], v[6], v[2]}}, basis.up, color);
+    addQuad(mesh, {{v[1], v[2], v[6], v[5]}}, basis.forward, faceColor);
+    addQuad(mesh, {{v[0], v[4], v[7], v[3]}}, -basis.forward, color);
 }
 
 void addPlayerModel(MeshBuilder& mesh, const TransformComponent& transform, glm::vec3 color) {

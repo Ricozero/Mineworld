@@ -72,7 +72,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-- 昼夜系统，光照方向
+- 昼夜系统
 - 源代码分文件夹
 
 ### 架构

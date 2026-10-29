@@ -12,11 +12,9 @@
 #include "chunk.h"
 #include "profiler.h"
 #include "voxel_world.h"
+#include "world_lighting.h"
 
 namespace {
-
-const glm::vec3 kLightDirection = glm::normalize(glm::vec3(0.4f, 1.0f, 0.55f));
-constexpr float kAmbient = 0.3f;
 
 struct Face {
     glm::ivec3 normal;
@@ -230,8 +228,7 @@ const ShadedColorTable& shadedColorTable() {
     static const ShadedColorTable kTable = [] {
         ShadedColorTable built{};
         for (size_t face = 0; face < kFaces.size(); ++face) {
-            const float wrapped = glm::dot(glm::vec3(kFaces[face].normal), kLightDirection) * 0.5f + 0.5f;
-            const float shade = kAmbient + (1.0f - kAmbient) * wrapped;
+            const float shade = world_lighting::shade(glm::vec3(kFaces[face].normal));
             built[face] = glm::packUnorm4x8(glm::vec4(glm::vec3(shade), 1.0f));
         }
         return built;
