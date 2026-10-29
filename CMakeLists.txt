@@ -5,6 +5,34 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(MSVC AND CMAKE_GENERATOR MATCHES "^Ninja")
+    set(mineworld_msvc_command_args /d /c chcp 65001 >nul && set VSLANG=1033&&)
+    string(JOIN " " mineworld_msvc_command_prefix ${mineworld_msvc_command_args})
+    set(mineworld_msvc_command_prefix "\"$ENV{ComSpec}\" ${mineworld_msvc_command_prefix} ")
+
+    set_property(DIRECTORY PROPERTY RULE_LAUNCH_COMPILE "${mineworld_msvc_command_prefix}")
+
+    execute_process(
+        COMMAND "$ENV{ComSpec}" ${mineworld_msvc_command_args} "${CMAKE_CXX_COMPILER}" /nologo /TP /std:c++20 /utf-8 /showIncludes /Zs "${CMAKE_ROOT}/Modules/CMakeCXXCompilerABI.cpp"
+        RESULT_VARIABLE mineworld_showincludes_result
+        OUTPUT_VARIABLE mineworld_showincludes_output
+        ERROR_VARIABLE mineworld_showincludes_error
+        ENCODING UTF-8
+    )
+
+    if(NOT mineworld_showincludes_result EQUAL 0)
+        message(FATAL_ERROR "Cannot detect MSVC /showIncludes prefix: ${mineworld_showincludes_output}${mineworld_showincludes_error}")
+    endif()
+
+    string(REGEX MATCH "(^|\n)([^\r\n]+: +)[A-Za-z]:[/\\\\][^\r\n]*CMakeCompilerABI\\.h" mineworld_showincludes_match "${mineworld_showincludes_output}")
+
+    if(NOT mineworld_showincludes_match)
+        message(FATAL_ERROR "Cannot parse MSVC /showIncludes prefix: ${mineworld_showincludes_output}")
+    endif()
+
+    set(CMAKE_CL_SHOWINCLUDES_PREFIX "${CMAKE_MATCH_2}")
+endif()
+
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin)
 
 foreach(OUTPUT_CONFIG Debug Release RelWithDebInfo MinSizeRel)
