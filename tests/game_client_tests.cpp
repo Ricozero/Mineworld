@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <vector>
 
@@ -17,7 +18,10 @@ public:
     void connect(const Endpoint&) override { connected_ = true; }
     bool isConnected() const override { return connected_; }
     bool send(std::span<const uint8_t> packet) override {
-        if (!connected_ || getPacketType(packet) == rejectedType) return false;
+        if (!connected_ || getPacketType(packet) == rejectedType) {
+            lastRejected.assign(packet.begin(), packet.end());
+            return false;
+        }
         sent.emplace_back(packet.begin(), packet.end());
         return true;
     }
@@ -35,6 +39,7 @@ public:
     }
 
     std::vector<std::vector<uint8_t>> sent;
+    std::vector<uint8_t> lastRejected;
     Payload rejectedType = Payload::NONE;
 
 private:
@@ -84,6 +89,27 @@ protected:
         client_->update(0.0f);
     }
 
+    void beginInputSession() {
+        NetServerHello hello;
+        hello.sessionId = 7;
+        hello.actorId = 1;
+        hello.position = {2.5f, 1.0f, 2.5f};
+        hello.coreChunks = {{0, 0, 0}};
+        ASSERT_NO_FATAL_FAILURE(beginSession(hello));
+        ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
+        client_->update(0.05f);
+        clientWire_->sent.clear();
+    }
+
+    std::vector<NetClientInput> sentInputs() const {
+        std::vector<NetClientInput> inputs;
+        for (const auto& packet : clientWire_->sent) {
+            NetClientInput input;
+            if (deserializeClientInput(packet, input)) inputs.push_back(input);
+        }
+        return inputs;
+    }
+
     std::unique_ptr<GameClient> client_;
     FakeClient* clientWire_ = nullptr;
     ActorWorldProbe* clientProbe_ = nullptr;
@@ -115,7 +141,10 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
     ASSERT_TRUE(client_->isSessionReady());
     EXPECT_EQ(getPacketType(clientWire_->sent.back()), Payload::ClientReady);
 
-    client_->update(0.01f);
+    client_->update(0.049f);
+    EXPECT_TRUE(sentInputs().empty());
+    EXPECT_EQ(getPacketType(clientWire_->sent.back()), Payload::ClientReady);
+    client_->update(0.002f);
     NetClientInput input;
     ASSERT_TRUE(deserializeClientInput(clientWire_->sent.back(), input));
     EXPECT_EQ(input.position, hello.position);
@@ -127,6 +156,145 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
     client_->disconnect();
     EXPECT_EQ(client_->state(), GameClient::State::Disconnecting);
     EXPECT_EQ(getPacketType(clientWire_->sent.back()), Payload::ClientDisconnect);
+}
+
+TEST_F(GameClientNetworkTest, InputRateUsesLatestStateAtTwoThousandFramesPerSecond) {
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    auto& registry = clientProbe_->world->registry();
+    auto& transform = registry.get<TransformComponent>(clientProbe_->world->getEntity(1));
+    double peakUpdateMs = 0.0;
+    const auto start = std::chrono::steady_clock::now();
+    for (int frame = 1; frame <= 2000; ++frame) {
+        transform.position.x = 2.5f + frame * 0.001f;
+        const auto updateStart = std::chrono::steady_clock::now();
+        client_->update(0.0005f);
+        peakUpdateMs = std::max(peakUpdateMs, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updateStart).count());
+    }
+    RecordProperty("update_total_ms", std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()));
+    RecordProperty("update_peak_ms", std::to_string(peakUpdateMs));
+    const auto inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 20u);
+    for (size_t i = 0; i < inputs.size(); ++i) {
+        EXPECT_EQ(inputs[i].sequence, i + 2);
+        EXPECT_FLOAT_EQ(inputs[i].position.x, 2.5f + (i + 1) * 0.1f);
+    }
+    EXPECT_EQ(inputs.back().position, transform.position);
+}
+
+TEST_F(GameClientNetworkTest, UnchangedInputDoesNotSendUntilStateChanges) {
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    for (int tick = 0; tick < 200; ++tick) client_->update(0.025f);
+    EXPECT_FALSE(client_->hasFailed());
+    EXPECT_TRUE(sentInputs().empty());
+    EXPECT_EQ(std::count_if(clientWire_->sent.begin(), clientWire_->sent.end(), [](const auto& packet) {
+                  return getPacketType(packet) == Payload::KeepAlive;
+              }),
+              5);
+    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    transform.position.x += 0.1f;
+    client_->update(0.05f);
+    const auto inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 1u);
+    EXPECT_EQ(inputs[0].sequence, 2u);
+    EXPECT_EQ(inputs[0].position, transform.position);
+    for (int tick = 0; tick < 100; ++tick) client_->update(0.025f);
+    EXPECT_EQ(sentInputs().size(), 1u);
+}
+
+TEST_F(GameClientNetworkTest, InputDetectsEveryReplicatedStateField) {
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    auto& registry = clientProbe_->world->registry();
+    const auto local = clientProbe_->world->getEntity(1);
+    auto& transform = registry.get<TransformComponent>(local);
+    transform.position.y += 0.001f;
+    client_->update(0.05f);
+    registry.get<PhysicsComponent>(local).velocity.z = 0.001f;
+    client_->update(0.05f);
+    transform.rotation.y = 0.001f;
+    client_->update(0.05f);
+    transform.rotation.x = 0.001f;
+    client_->update(0.05f);
+    registry.get<ControllerInputComponent>(local).playerMode = PlayerMode::Creative;
+    client_->update(0.05f);
+    const auto inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 5u);
+    EXPECT_EQ(inputs[0].position, transform.position);
+    EXPECT_EQ(inputs[1].velocity, glm::vec3(0.0f, 0.0f, 0.001f));
+    EXPECT_FLOAT_EQ(inputs[2].yaw, 0.001f);
+    EXPECT_FLOAT_EQ(inputs[3].pitch, 0.001f);
+    EXPECT_EQ(inputs[4].playerMode, PlayerMode::Creative);
+    client_->update(0.05f);
+    EXPECT_EQ(sentInputs().size(), 5u);
+}
+
+TEST_F(GameClientNetworkTest, LongFrameDiscardsMissedInputPeriods) {
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    transform.position.x = 3.0f;
+    client_->update(1.23f);
+    auto inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 1u);
+    EXPECT_FLOAT_EQ(inputs[0].position.x, 3.0f);
+    transform.position.x = 4.0f;
+    client_->update(0.0f);
+    client_->update(0.001f);
+    EXPECT_EQ(sentInputs().size(), 1u);
+    client_->update(0.02f);
+    inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 2u);
+    EXPECT_FLOAT_EQ(inputs[1].position.x, 4.0f);
+}
+
+TEST_F(GameClientNetworkTest, FailedInitialInputRetriesLatestStateWithoutAdvancingSequence) {
+    clientWire_->rejectedType = Payload::ClientInput;
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    NetClientInput rejected;
+    ASSERT_TRUE(deserializeClientInput(clientWire_->lastRejected, rejected));
+    EXPECT_EQ(rejected.sequence, 1u);
+    clientWire_->rejectedType = Payload::NONE;
+    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    transform.position.x = 3.0f;
+    client_->update(0.049f);
+    EXPECT_TRUE(sentInputs().empty());
+    transform.position.x = 4.0f;
+    client_->update(0.002f);
+    const auto inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 1u);
+    EXPECT_EQ(inputs[0].sequence, 1u);
+    EXPECT_FLOAT_EQ(inputs[0].position.x, 4.0f);
+}
+
+TEST_F(GameClientNetworkTest, FailedInputDoesNotCommitStateOrReplayOldState) {
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    transform.position.x = 3.0f;
+    clientWire_->rejectedType = Payload::ClientInput;
+    client_->update(0.05f);
+    NetClientInput rejected;
+    ASSERT_TRUE(deserializeClientInput(clientWire_->lastRejected, rejected));
+    EXPECT_EQ(rejected.sequence, 2u);
+    EXPECT_TRUE(sentInputs().empty());
+    clientWire_->rejectedType = Payload::NONE;
+    transform.position.x = 4.0f;
+    client_->update(0.001f);
+    EXPECT_TRUE(sentInputs().empty());
+    client_->update(0.05f);
+    const auto inputs = sentInputs();
+    ASSERT_EQ(inputs.size(), 1u);
+    EXPECT_EQ(inputs[0].sequence, 2u);
+    EXPECT_FLOAT_EQ(inputs[0].position.x, 4.0f);
+    client_->update(0.05f);
+    EXPECT_EQ(sentInputs().size(), 1u);
+}
+
+TEST_F(GameClientNetworkTest, DisconnectedClientDoesNotSendInput) {
+    ASSERT_NO_FATAL_FAILURE(beginInputSession());
+    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    transform.position.x += 0.01f;
+    client_->disconnect();
+    clientWire_->sent.clear();
+    client_->update(1.0f);
+    EXPECT_TRUE(sentInputs().empty());
 }
 
 TEST_F(GameClientNetworkTest, HeadlessConnectionTimeoutClosesTransport) {
@@ -316,13 +484,13 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     controller.playerMode = PlayerMode::Spectator;
     clientWire_->sent.clear();
     clientWire_->rejectedType = Payload::ClientInput;
-    client_->update(0.0f);
+    client_->update(0.05f);
     receiveSnapshot(delayedSnapshot);
     EXPECT_EQ(controller.playerMode, PlayerMode::Spectator);
     EXPECT_TRUE(clientWire_->sent.empty());
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
     clientWire_->rejectedType = Payload::NONE;
-    client_->update(0.0f);
+    client_->update(0.05f);
     EXPECT_EQ(controller.playerMode, PlayerMode::Spectator);
     ASSERT_EQ(clientWire_->sent.size(), 1u);
     NetClientInput input;
@@ -360,7 +528,7 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     EXPECT_EQ(localRegistry.get<TransformComponent>(local).position, localPosition);
 
     controller.playerMode = PlayerMode::Survival;
-    client_->update(0.0f);
+    client_->update(0.05f);
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Spectator);
     wire->receive(1, clientWire_->sent.back());
     server.update(1.0f / AppConfig::instance().ticksPerSecond);
@@ -375,7 +543,7 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     EXPECT_FLOAT_EQ(serverRegistry.get<PhysicsComponent>(remote).drag, 0.125f);
 
     controller.playerMode = PlayerMode::Creative;
-    client_->update(0.0f);
+    client_->update(0.05f);
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Survival);
     wire->receive(1, clientWire_->sent.back());
     server.update(1.0f / AppConfig::instance().ticksPerSecond);

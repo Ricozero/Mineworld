@@ -18,6 +18,7 @@ namespace {
 
 constexpr float kConnectionTimeoutSeconds = 10.0f;
 constexpr double kKeepAliveIntervalSeconds = 1.0;
+constexpr double kInputSendIntervalMs = 50.0;
 constexpr size_t kMaxChunkMeshRebuildsPerFrame = 1024;
 constexpr double kMaxChunkMeshRebuildTimePerFrame = 8.0;
 constexpr size_t kMaxPendingMessagePackets = 64;
@@ -98,7 +99,11 @@ void GameClient::update(float deltaTime) {
     for (auto& system : systems_) {
         system->update(voxelWorld_, actorWorld_, deltaTime);
     }
-    sendInputToServer();
+    inputSendTimerMs_ += static_cast<double>(deltaTime) * 1000.0;
+    if (inputSendTimerMs_ >= kInputSendIntervalMs) {
+        inputSendTimerMs_ = std::fmod(inputSendTimerMs_, kInputSendIntervalMs);
+        sendInputToServer();
+    }
     updateBlockInteraction();
     rebuildChunkMeshes();
     renderWorld();
@@ -350,25 +355,33 @@ void GameClient::sendInputToServer() {
         input.yaw = transform.rotation.y;
         input.pitch = transform.rotation.x;
         input.playerMode = controllerInput.playerMode;
-        input.sequence = nextInputSequence_++;
-        netClient_->send(serializeClientInput(input));
-        break;
+        if (lastSentInput_ && input.position == lastSentInput_->position && input.velocity == lastSentInput_->velocity &&
+            input.yaw == lastSentInput_->yaw && input.pitch == lastSentInput_->pitch && input.playerMode == lastSentInput_->playerMode) {
+            return;
+        }
+        input.sequence = nextInputSequence_;
+        if (!netClient_->send(serializeClientInput(input))) return;
+        ++nextInputSequence_;
+        lastSentInput_ = input;
+        return;
     }
 }
 
-bool GameClient::editBlock(BlockEditAction action) {
-    if (state_ != State::Running || !netClient_) return false;
-    if (renderContext_ && !renderContext_->canSelectBlock()) return false;
+void GameClient::editBlock(BlockEditAction action) {
+    if (state_ != State::Running || !netClient_) return;
+    if (renderContext_ && !renderContext_->canSelectBlock()) return;
     auto& registry = actorWorld_.registry();
     for (auto entity : registry.view<SessionComponent, TransformComponent, PlayerComponent>()) {
         if (registry.get<SessionComponent>(entity).sessionId != localSessionId_) continue;
         const auto target = blockEditTarget(voxelWorld_, registry, entity, action);
-        if (!target) return false;
+        if (!target) return;
+        sendInputToServer();
+        inputSendTimerMs_ = 0.0;
         const BlockData block = action == BlockEditAction::Break ? BlockData{} : BlockData{BlockType::Stone};
-        netClient_->send(serializeBlockEdit({*target, action, block}));
-        return chunkManager_.updateBlock(*target, block);
+        if (!netClient_->send(serializeBlockEdit({*target, action, block}))) return;
+        chunkManager_.updateBlock(*target, block);
+        return;
     }
-    return false;
 }
 
 void GameClient::updateBlockInteraction() {

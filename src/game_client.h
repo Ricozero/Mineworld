@@ -63,7 +63,7 @@ private:
     void fail(std::string reason);
     void sendInputToServer();
     void updateBlockInteraction();
-    bool editBlock(BlockEditAction action);
+    void editBlock(BlockEditAction action);
     void sendPendingMessages();
     void pushMessage(Message message);
     void replayEntitySnapshots();
@@ -95,6 +95,8 @@ private:
     bool helloPending_ = true;
     bool disconnectSent_ = false;
     uint32_t nextInputSequence_ = 1;
+    double inputSendTimerMs_ = 0.0;
+    std::optional<NetClientInput> lastSentInput_;
 
     // Entity
     std::deque<NetEntitySnapshot> entitySnapshotBuffer_;
