@@ -22,11 +22,19 @@ constexpr CommandParameter kDestroyRobotParameters[] = {
 constexpr CommandParameter kDestroyRobotNamedParameters[] = {
     {"name", CommandArgumentType::String, false},
 };
+constexpr CommandParameter kTimeParameters[] = {
+    {"hour", CommandArgumentType::Float, true},
+};
+constexpr CommandParameter kTimeScaleParameters[] = {
+    {"rate", CommandArgumentType::Float, true},
+};
 constexpr CommandDefinition kDefinitions[] = {
     {"help", CommandOperation::Help, kHelpParameters, "Show available commands or help for one command."},
     {"create_robot", CommandOperation::CreateRobot, kCreateRobotParameters, "Create a robot; omitted position uses the player position."},
     {"destroy_robot", CommandOperation::DestroyRobot, kDestroyRobotParameters, "Destroy a robot by ID, or one robot if omitted."},
     {"destroy_robot_named", CommandOperation::DestroyRobot, kDestroyRobotNamedParameters, "Destroy a robot with the given name."},
+    {"time", CommandOperation::Time, kTimeParameters, "Show or set world hour in [0, 24); 6 is sunrise, 12 noon, 18 sunset."},
+    {"timescale", CommandOperation::TimeScale, kTimeScaleParameters, "Show or set time scale in [0, 1000]; 0 pauses the world clock."},
 };
 
 const char* typeName(CommandArgumentType type) {

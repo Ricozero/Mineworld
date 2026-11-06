@@ -15,12 +15,12 @@ enum class BlockType : uint8_t {
 };
 
 enum class BlockOrientation : uint8_t {
-    North,
     East,
-    South,
     West,
     Up,
     Down,
+    South,
+    North,
     Count,
 };
 

@@ -18,6 +18,7 @@
 #include "entity.h"
 #include "net_protocol_generated.h"
 #include "player_mode.h"
+#include "world_clock.h"
 
 inline constexpr size_t kMaxChunkBatchBytes = 32 * 1024;
 inline constexpr size_t kMaxChunkUpsertsPerBatch = 64;
@@ -32,6 +33,7 @@ struct NetServerHello {
     float pitch = 0.0f;
     PlayerMode playerMode = PlayerMode::Survival;
     std::vector<glm::ivec3> coreChunks;
+    WorldTime worldTime;
 };
 
 struct NetClientInput {
@@ -89,9 +91,13 @@ mineworld::net::NetMessagePayload getPacketType(std::span<const uint8_t> bytes);
 std::vector<uint8_t> serializeClientHello();
 std::vector<uint8_t> serializeClientDisconnect();
 std::vector<uint8_t> serializeClientReady();
+std::vector<uint8_t> serializeKeepAlive();
 
 std::vector<uint8_t> serializeServerHello(const NetServerHello& hello);
 bool deserializeServerHello(std::span<const uint8_t> bytes, NetServerHello& outHello);
+
+std::vector<uint8_t> serializeWorldTime(const WorldTime& time);
+bool deserializeWorldTime(std::span<const uint8_t> bytes, WorldTime& outTime);
 
 std::vector<uint8_t> serializeClientInput(const NetClientInput& input);
 bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outInput);

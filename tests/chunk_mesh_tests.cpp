@@ -112,12 +112,10 @@ constexpr std::array<std::array<glm::ivec3, 4>, 6> kFaceCorners = {{
     {glm::ivec3(0, 0, 0), glm::ivec3(0, 1, 0), glm::ivec3(1, 1, 0), glm::ivec3(1, 0, 0)},
 }};
 
-uint32_t referenceFaceColor(int face) {
-    const glm::vec3 lightDirection = glm::normalize(glm::vec3(0.4f, 1.0f, 0.55f));
-    constexpr float kAmbient = 0.3f;
-    const float wrapped = glm::dot(glm::vec3(kChunkFaceOffsets[face]), lightDirection) * 0.5f + 0.5f;
-    const float shade = kAmbient + (1.0f - kAmbient) * wrapped;
-    return glm::packUnorm4x8(glm::vec4(glm::vec3(shade), 1.0f));
+uint32_t referenceFaceNormal(int face) {
+    const auto normal = kChunkFaceOffsets[face];
+    return 0xff000000u | static_cast<uint32_t>(normal.x * 127 + 128) |
+           (static_cast<uint32_t>(normal.y * 127 + 128) << 8) | (static_cast<uint32_t>(normal.z * 127 + 128) << 16);
 }
 
 BlockData blockAcross(const VoxelWorld& world, glm::ivec3 chunkPos, glm::ivec3 localPos) {
@@ -153,14 +151,14 @@ std::vector<ChunkVertex> referenceMesh(const VoxelWorld& world, glm::ivec3 chunk
                     if (blockAcross(world, chunkPos, localPos + kChunkFaceOffsets[face]).type != BlockType::Air) {
                         continue;
                     }
-                    const uint32_t color = referenceFaceColor(face);
+                    const uint32_t normal = referenceFaceNormal(face);
                     constexpr uint8_t uv[4][2] = {{0, 1}, {0, 0}, {1, 0}, {1, 1}};
                     for (size_t index = 0; index < 4; ++index) {
                         const auto& corner = kFaceCorners[static_cast<size_t>(face)][index];
                         const glm::ivec3 vertexPos = localPos + corner;
                         vertices.push_back(ChunkVertex{static_cast<uint8_t>(vertexPos.x),
                                                        static_cast<uint8_t>(vertexPos.y),
-                                                       static_cast<uint8_t>(vertexPos.z), 0, color, uv[index][0], uv[index][1], blockTextureLayer(block.type, face)});
+                                                       static_cast<uint8_t>(vertexPos.z), 0, normal, uv[index][0], uv[index][1], blockTextureLayer(block.type, face)});
                     }
                 }
             }
@@ -200,7 +198,7 @@ using MeshQuad = std::array<EncodedVertex, 4>;
 EncodedVertex encodeVertex(const ChunkVertex& vertex) {
     return {static_cast<uint64_t>(vertex.x) | (static_cast<uint64_t>(vertex.y) << 8) |
                 (static_cast<uint64_t>(vertex.z) << 16) | (static_cast<uint64_t>(vertex.positionPadding) << 24) |
-                (static_cast<uint64_t>(vertex.abgr) << 32),
+                (static_cast<uint64_t>(vertex.packedNormal) << 32),
             static_cast<uint64_t>(vertex.u) | (static_cast<uint64_t>(vertex.v) << 8) | (static_cast<uint64_t>(vertex.textureLayer) << 16)};
 }
 

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 #include <cstdint>
 #include <glm/gtx/hash.hpp>
 #include <iterator>
@@ -22,6 +23,7 @@
 
 namespace {
 
+constexpr double kWorldTimeSyncIntervalSeconds = 1.0;
 constexpr size_t kMaxChunkUpsertsPerTick = 1024;
 constexpr size_t kMaxChunkUpsertBytesPerTick = 128 * 1024;
 constexpr size_t kMaxChunkGenerationsPerTick = 1024;
@@ -106,6 +108,8 @@ void forEachChunkInRing(glm::ivec3 center, int horizontalRadius, int verticalRad
 GameServer::GameServer() : GameServer(nullptr) {}
 
 GameServer::GameServer(std::unique_ptr<INetServer> netServer) : chunkManager_(kChunkUnloadDelay, makeSpawnChunks()), netServer_(std::move(netServer)) {
+    const auto& config = AppConfig::instance();
+    worldClock_ = WorldClock({config.startHour / 24.0 * config.dayLength, config.dayLength, config.timeRate});
     if (!netServer_) {
         netServer_ = std::make_unique<KcpServer>(ioContext_, AppConfig::instance().port);
     }
@@ -155,6 +159,7 @@ void GameServer::registerSystem(std::unique_ptr<System> system) {
 void GameServer::update(float deltaTime) {
     MW_PROFILE_SCOPE("Server.Update");
 
+    worldClock_.update(deltaTime);
     pumpNetwork();
     processNetworkEvents();
     for (auto& system : systems_) {
@@ -164,9 +169,16 @@ void GameServer::update(float deltaTime) {
 
     actorManager_.collectSnapshot();
     size_t pendingChunkUpdateCount = 0;
+    std::vector<uint8_t> worldTimePacket;
     for (auto& [sessionId, session] : sessions_) {
         if (!session.helloReceived) {
             continue;
+        }
+        session.worldTimeSyncTimer += deltaTime;
+        if (session.worldTimeSyncTimer >= kWorldTimeSyncIntervalSeconds) {
+            if (worldTimePacket.empty()) worldTimePacket = serializeWorldTime(worldClock_.time());
+            sendPacket(sessionId, worldTimePacket);
+            session.worldTimeSyncTimer = std::fmod(session.worldTimeSyncTimer, kWorldTimeSyncIntervalSeconds);
         }
         sendEntitySnapshot(session, deltaTime);
         sendBlockUpdates(session);
@@ -605,6 +617,8 @@ bool GameServer::onSessionPacket(uint32_t sessionId, const std::vector<uint8_t>&
         case Payload::ClientReady:
             onClientReady(sessionId);
             return true;
+        case Payload::KeepAlive:
+            return true;
         case Payload::ClientInput: {
             NetClientInput input;
             if (deserializeClientInput(packet, input)) {
@@ -675,6 +689,7 @@ bool GameServer::onClientHello(uint32_t sessionId) {
     hello.yaw = spawnYaw;
     hello.pitch = spawnPitch;
     hello.playerMode = PlayerMode::Survival;
+    hello.worldTime = worldClock_.time();
     const glm::ivec3 spawnChunk = ChunkLayout::worldToChunk(spawnPos);
     const size_t coreChunkCount = (kCoreChunkRadius * 2 + 1) * (kCoreChunkRadius * 2 + 1) * (kCoreChunkRadius * 2 + 1);
     hello.coreChunks.reserve(coreChunkCount);
@@ -796,6 +811,20 @@ CommandResponse GameServer::onCommandRequest(std::optional<uint32_t> sessionId, 
             auto response = commandHelp(command.arguments.empty() ? std::string_view{} : std::get<std::string>(command.arguments[0]));
             response.requestId = command.requestId;
             return response;
+        }
+        case CommandOperation::Time: {
+            if (!command.arguments.empty()) {
+                if (!worldClock_.setHour(std::get<double>(command.arguments[0]))) return result(false, "Hour must be in [0, 24).");
+                for (auto& entry : sessions_) entry.second.worldTimeSyncTimer = kWorldTimeSyncIntervalSeconds;
+            }
+            return result(true, "World hour: " + std::to_string(worldClock_.time().phase() * 24.0));
+        }
+        case CommandOperation::TimeScale: {
+            if (!command.arguments.empty()) {
+                if (!worldClock_.setRate(std::get<double>(command.arguments[0]))) return result(false, "Time scale must be in [0, 1000].");
+                for (auto& entry : sessions_) entry.second.worldTimeSyncTimer = kWorldTimeSyncIntervalSeconds;
+            }
+            return result(true, "Time scale: " + std::to_string(worldClock_.time().rate));
         }
         case CommandOperation::CreateRobot: {
             const std::string robotName = command.arguments.empty() ? "" : std::get<std::string>(command.arguments[0]);

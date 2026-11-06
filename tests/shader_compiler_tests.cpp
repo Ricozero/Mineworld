@@ -16,7 +16,7 @@
 namespace {
 
 namespace fs = std::filesystem;
-constexpr std::array<const char*, 6> kSources = {"vs_unlit.sc", "fs_unlit.sc", "vs_chunk.sc", "fs_chunk.sc", "vs_imgui.sc", "fs_imgui.sc"};
+constexpr std::array<const char*, 8> kSources = {"vs_color.sc", "fs_color.sc", "vs_entity.sc", "fs_entity.sc", "vs_chunk.sc", "fs_chunk.sc", "vs_imgui.sc", "fs_imgui.sc"};
 
 std::string contents(const fs::path& path) {
     std::ifstream file(path, std::ios::binary);
@@ -86,7 +86,7 @@ TEST_F(ShaderCompilerTest, CompilesOnlySelectedBackendAndReusesFreshCacheWithout
     fs::path binaryDir;
     ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
     EXPECT_EQ(binaryDir, exeDir_ / "shaders/dx11");
-    EXPECT_EQ(std::distance(fs::directory_iterator(binaryDir), fs::directory_iterator()), 6);
+    EXPECT_EQ(std::distance(fs::directory_iterator(binaryDir), fs::directory_iterator()), kSources.size());
     EXPECT_EQ(std::distance(fs::directory_iterator(exeDir_ / "shaders"), fs::directory_iterator()), 1);
     EXPECT_FALSE(fs::exists(exeDir_ / "shaders/include"));
     removeDirectory(exeDir_ / "tools");
@@ -111,29 +111,30 @@ TEST_F(ShaderCompilerTest, ResourceLoaderOwnsProgramsReusesHandlesAndCleansUpBef
     const uint16_t initialShaders = bgfx::getStats()->numShaders;
     const uint16_t initialUniforms = bgfx::getStats()->numUniforms;
     ASSERT_TRUE(registerShaderLoader(resources, binaryDir));
-    const ShaderProgramDesc description{"vs_unlit.sc.bin", "fs_unlit.sc.bin"};
-    const auto shader = resources.load<ShaderProgramRes>("unlit", description);
+    const ShaderProgramDesc description{"vs_color.sc.bin", "fs_color.sc.bin"};
+    const auto shader = resources.load<ShaderProgramRes>("color", description);
     ASSERT_NE(resources.get(shader), nullptr);
     EXPECT_TRUE(bgfx::isValid(resources.get(shader)->program));
-    EXPECT_EQ(resources.load<ShaderProgramRes>("unlit", description), shader);
-    EXPECT_FALSE(resources.load<ShaderProgramRes>("unlit", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"}));
-    EXPECT_FALSE(resources.load<ShaderProgramRes>("missing", {"missing.sc.bin", "fs_unlit.sc.bin"}));
-    EXPECT_FALSE(resources.load<ShaderProgramRes>("mismatched", {"vs_unlit.sc.bin", "fs_imgui.sc.bin"}));
+    EXPECT_EQ(resources.load<ShaderProgramRes>("color", description), shader);
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("color", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"}));
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("missing", {"missing.sc.bin", "fs_color.sc.bin"}));
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("mismatched", {"vs_color.sc.bin", "fs_imgui.sc.bin"}));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("mismatched", description));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("missing", description));
+    ASSERT_TRUE(resources.load<ShaderProgramRes>("entity", {"vs_entity.sc.bin", "fs_entity.sc.bin"}));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"}));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"}));
     bgfx::frame();
     bgfx::frame();
-    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 4);
     ASSERT_TRUE(resources.unload(shader));
     EXPECT_EQ(resources.get(shader), nullptr);
-    const auto replacement = resources.load<ShaderProgramRes>("unlit", description);
+    const auto replacement = resources.load<ShaderProgramRes>("color", description);
     ASSERT_NE(resources.get(replacement), nullptr);
     EXPECT_NE(replacement, shader);
     resources.unregisterLoader<ShaderProgramRes>();
     EXPECT_EQ(resources.get(replacement), nullptr);
-    EXPECT_FALSE(resources.load<ShaderProgramRes>("unlit", description));
+    EXPECT_FALSE(resources.load<ShaderProgramRes>("color", description));
     bgfx::frame();
     bgfx::frame();
     EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms);
@@ -161,53 +162,62 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     const auto fadeUniform = bgfx::createUniform("u_chunkFade", bgfx::UniformType::Vec4);
     const auto textureUniform = bgfx::createUniform("s_tex", bgfx::UniformType::Sampler);
     const auto blockUniform = bgfx::createUniform("s_blockTextures", bgfx::UniformType::Sampler);
+    constexpr std::array<const char*, 4> lightingNames = {"u_sunDirection", "u_sunColor", "u_moonColor", "u_ambientColor"};
+    std::array<bgfx::UniformHandle, 4> lightingUniforms;
+    for (size_t i = 0; i < lightingUniforms.size(); ++i) lightingUniforms[i] = bgfx::createUniform(lightingNames[i], bgfx::UniformType::Vec4);
     struct Uniforms {
         bgfx::UniformHandle fade;
         bgfx::UniformHandle texture;
         bgfx::UniformHandle blocks;
+        std::array<bgfx::UniformHandle, 4> lighting;
         ~Uniforms() {
             bgfx::destroy(fade);
             bgfx::destroy(texture);
             bgfx::destroy(blocks);
+            for (const auto uniform : lighting) bgfx::destroy(uniform);
         }
-    } uniforms{fadeUniform, textureUniform, blockUniform};
+    } uniforms{fadeUniform, textureUniform, blockUniform, lightingUniforms};
     ASSERT_TRUE(registerShaderLoader(resources, binaryDir));
-    const auto unlit = resources.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"});
+    const auto color = resources.load<ShaderProgramRes>("color", {"vs_color.sc.bin", "fs_color.sc.bin"});
+    const auto entity = resources.load<ShaderProgramRes>("entity", {"vs_entity.sc.bin", "fs_entity.sc.bin"});
     const auto chunk = resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
     const auto imgui = resources.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"});
-    ASSERT_NE(resources.get(unlit), nullptr);
+    ASSERT_NE(resources.get(color), nullptr);
+    ASSERT_NE(resources.get(entity), nullptr);
     ASSERT_NE(resources.get(chunk), nullptr);
     ASSERT_NE(resources.get(imgui), nullptr);
-    const auto* oldUnlit = resources.get(unlit);
+    const auto* oldColor = resources.get(color);
+    const auto* oldEntity = resources.get(entity);
     const auto* oldChunk = resources.get(chunk);
     const auto* oldImgui = resources.get(imgui);
-    const auto oldProgram = oldUnlit->program;
-    const auto unlitSource = root_ / "shaders/fs_unlit.sc";
-    auto changedSource = contents(unlitSource);
-    const auto color = changedSource.find("gl_FragColor = v_color0;");
-    ASSERT_NE(color, std::string::npos);
-    changedSource.replace(color, std::string("gl_FragColor = v_color0;").size(), "gl_FragColor = v_color0 * vec4(0.5, 1.0, 1.0, 1.0);");
-    std::ofstream(unlitSource, std::ios::trunc) << changedSource;
+    const auto oldProgram = oldColor->program;
+    const auto colorSource = root_ / "shaders/fs_color.sc";
+    auto changedSource = contents(colorSource);
+    const auto colorOffset = changedSource.find("gl_FragColor = v_color0;");
+    ASSERT_NE(colorOffset, std::string::npos);
+    changedSource.replace(colorOffset, std::string("gl_FragColor = v_color0;").size(), "gl_FragColor = v_color0 * vec4(0.5, 1.0, 1.0, 1.0);");
+    std::ofstream(colorSource, std::ios::trunc) << changedSource;
     ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
 
     fs::copy_file(binaryDir / "fs_imgui.sc.bin", binaryDir / "fs_chunk.sc.bin", fs::copy_options::overwrite_existing);
     EXPECT_FALSE(resources.reloadAll());
-    EXPECT_EQ(resources.get(unlit), oldUnlit);
+    EXPECT_EQ(resources.get(color), oldColor);
+    EXPECT_EQ(resources.get(entity), oldEntity);
     EXPECT_EQ(resources.get(chunk), oldChunk);
     EXPECT_EQ(resources.get(imgui), oldImgui);
     bgfx::frame();
     bgfx::frame();
-    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 4);
     fs::remove(binaryDir / "fs_chunk.sc.bin");
     ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
     ASSERT_TRUE(resources.reloadAll());
-    EXPECT_NE(resources.get(unlit)->program.idx, oldProgram.idx);
-    EXPECT_EQ(resources.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"}), unlit);
+    EXPECT_NE(resources.get(color)->program.idx, oldProgram.idx);
+    EXPECT_EQ(resources.load<ShaderProgramRes>("color", {"vs_color.sc.bin", "fs_color.sc.bin"}), color);
     for (int attempt = 0; attempt < 2; ++attempt) ASSERT_TRUE(resources.reloadAll());
     bgfx::frame();
     bgfx::frame();
-    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 3);
-    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 3);
+    EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms + 4);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 3 + lightingUniforms.size());
     bgfx::UniformInfo fadeInfo;
     bgfx::UniformInfo textureInfo;
     bgfx::getUniformInfo(fadeUniform, fadeInfo);
@@ -217,13 +227,22 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     EXPECT_EQ(fadeInfo.num, 1);
     EXPECT_STREQ(textureInfo.name, "s_tex");
     EXPECT_EQ(textureInfo.type, bgfx::UniformType::Sampler);
+    for (size_t i = 0; i < lightingUniforms.size(); ++i) {
+        bgfx::UniformInfo info;
+        bgfx::getUniformInfo(lightingUniforms[i], info);
+        EXPECT_STREQ(info.name, lightingNames[i]);
+        EXPECT_EQ(info.type, bgfx::UniformType::Vec4);
+        EXPECT_EQ(info.num, 1);
+    }
 
-    const auto* currentUnlit = resources.get(unlit);
+    const auto* currentColor = resources.get(color);
+    const auto* currentEntity = resources.get(entity);
     const auto* currentChunk = resources.get(chunk);
     const auto* currentImgui = resources.get(imgui);
     std::ofstream(root_ / "shaders/fs_chunk.sc", std::ios::app) << "\n#error deliberate reload compile failure\n";
     EXPECT_FALSE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
-    EXPECT_EQ(resources.get(unlit), currentUnlit);
+    EXPECT_EQ(resources.get(color), currentColor);
+    EXPECT_EQ(resources.get(entity), currentEntity);
     EXPECT_EQ(resources.get(chunk), currentChunk);
     EXPECT_EQ(resources.get(imgui), currentImgui);
     resources.unregisterLoader<ShaderProgramRes>();
@@ -231,14 +250,14 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     bgfx::frame();
     EXPECT_EQ(bgfx::getStats()->numPrograms, initialPrograms);
     EXPECT_EQ(bgfx::getStats()->numShaders, initialShaders);
-    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 3);
+    EXPECT_EQ(bgfx::getStats()->numUniforms, initialUniforms + 3 + lightingUniforms.size());
 }
 
 TEST_F(ShaderCompilerTest, OneNewerSourceRebuildsAllAndLeavesOtherBackendUntouched) {
     fs::path binaryDir;
     ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
     for (const auto name : kSources) fs::last_write_time(binaryDir / (std::string(name) + ".bin"), oldTime_ + std::chrono::hours(3));
-    fs::last_write_time(binaryDir / "vs_unlit.sc.bin", oldTime_ + std::chrono::hours(1));
+    fs::last_write_time(binaryDir / "vs_color.sc.bin", oldTime_ + std::chrono::hours(1));
     fs::create_directories(exeDir_ / "shaders/spirv");
     const auto other = exeDir_ / "shaders/spirv/sentinel.bin";
     std::ofstream(other) << "other backend";
@@ -256,7 +275,7 @@ TEST_F(ShaderCompilerTest, MissingAndEmptyBinaryAndSharedInputsRebuildAll) {
     ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
     for (const bool empty : {false, true}) {
         ageBinaries(binaryDir);
-        const auto binary = binaryDir / "vs_unlit.sc.bin";
+        const auto binary = binaryDir / "vs_color.sc.bin";
         if (empty) std::ofstream(binary, std::ios::trunc).close();
         else fs::remove(binary);
         ASSERT_TRUE(prepareShaderBinaries(exeDir_, bgfx::RendererType::Direct3D11, binaryDir));
@@ -325,7 +344,7 @@ TEST_F(ShaderCompilerTest, DiscoversAddedShadersAndPreservesSubdirectories) {
     fs::create_directories(sourceDir / "effects");
     const std::array<const char*, 3> added = {"vs_added.sc", "fs_added.sc", "effects/vs_added.sc"};
     for (const auto name : added) {
-        fs::copy_file(sourceDir / (fs::path(name).filename().string().starts_with("vs_") ? "vs_unlit.sc" : "fs_unlit.sc"), sourceDir / name);
+        fs::copy_file(sourceDir / (fs::path(name).filename().string().starts_with("vs_") ? "vs_color.sc" : "fs_color.sc"), sourceDir / name);
         fs::last_write_time(sourceDir / name, oldTime_);
     }
     std::ofstream(sourceDir / "common.sc") << "// not a shader entry point\n";

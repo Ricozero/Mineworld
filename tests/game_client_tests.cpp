@@ -130,8 +130,15 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
 }
 
 TEST_F(GameClientNetworkTest, HeadlessConnectionTimeoutClosesTransport) {
+    clientWire_->rejectedType = Payload::ClientHello;
+    client_->update(1.0f);
+    EXPECT_EQ(client_->state(), GameClient::State::Connecting);
+    EXPECT_TRUE(clientWire_->sent.empty());
+    clientWire_->rejectedType = Payload::NONE;
     client_->update(0.0f);
     ASSERT_EQ(client_->state(), GameClient::State::Awaiting);
+    ASSERT_EQ(clientWire_->sent.size(), 1u);
+    EXPECT_EQ(getPacketType(clientWire_->sent.front()), Payload::ClientHello);
     client_->update(10.0f);
     EXPECT_TRUE(client_->hasFailed());
     EXPECT_FALSE(clientWire_->isConnected());
@@ -487,6 +494,53 @@ TEST_F(GameClientNetworkTest, AppliesOrderedBlockAuthorityAndIgnoresUnloadedChun
     clientWire_->receive(serializeBlockUpdate({{3, 2, 2}, {BlockType::Stone}}));
     client_->update(0.0f);
     EXPECT_EQ(world.findChunk({0, 0, 0}), nullptr);
+}
+
+TEST_F(GameClientNetworkTest, LoadingUsesWorldTimeAsServerKeepAliveAndSendsClientHeartbeats) {
+    NetServerHello hello;
+    hello.actorId = 1;
+    hello.coreChunks = {{0, 0, 0}};
+    hello.worldTime = {119.0, 120.0, 1.0};
+    ASSERT_NO_FATAL_FAILURE(beginSession(hello));
+    for (uint64_t i = 1; i <= 12; ++i) {
+        clientWire_->receive(serializeWorldTime({119.0 + i, 120.0, 1.0}));
+        client_->update(1.0f);
+        EXPECT_EQ(client_->state(), GameClient::State::Loading);
+    }
+    EXPECT_EQ(std::count_if(clientWire_->sent.begin(), clientWire_->sent.end(), [](const auto& bytes) {
+                  return getPacketType(bytes) == Payload::KeepAlive;
+              }),
+              12);
+    ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
+    clientWire_->sent.clear();
+    client_->update(1.0f);
+    EXPECT_EQ(client_->state(), GameClient::State::Running);
+    EXPECT_TRUE(std::any_of(clientWire_->sent.begin(), clientWire_->sent.end(), [](const auto& bytes) {
+        return getPacketType(bytes) == Payload::KeepAlive;
+    }));
+    client_->update(10.0f);
+    EXPECT_TRUE(client_->hasFailed()) << "Sending heartbeats must not hide a silent server";
+}
+
+TEST_F(GameClientNetworkTest, DropsRejectedKeepAliveWithoutSendingCatchUpBursts) {
+    NetServerHello hello;
+    hello.actorId = 1;
+    hello.coreChunks = {{0, 0, 0}};
+    ASSERT_NO_FATAL_FAILURE(beginSession(hello));
+    clientWire_->rejectedType = Payload::KeepAlive;
+    client_->update(1.0f);
+    EXPECT_EQ(clientWire_->sent.size(), 1u);
+    clientWire_->rejectedType = Payload::NONE;
+    client_->update(0.0f);
+    EXPECT_EQ(clientWire_->sent.size(), 1u);
+    client_->update(0.5f);
+    EXPECT_EQ(clientWire_->sent.size(), 1u);
+    client_->update(0.5f);
+    ASSERT_EQ(clientWire_->sent.size(), 2u);
+    EXPECT_EQ(getPacketType(clientWire_->sent.back()), Payload::KeepAlive);
+    clientWire_->receive(serializeWorldTime({}));
+    client_->update(5.0f);
+    EXPECT_EQ(clientWire_->sent.size(), 3u);
 }
 
 }  // namespace

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 
 #include "chunk_mesh.h"
@@ -16,6 +17,7 @@
 namespace {
 
 constexpr float kConnectionTimeoutSeconds = 10.0f;
+constexpr double kKeepAliveIntervalSeconds = 1.0;
 constexpr size_t kMaxChunkMeshRebuildsPerFrame = 1024;
 constexpr double kMaxChunkMeshRebuildTimePerFrame = 8.0;
 constexpr size_t kMaxPendingMessagePackets = 64;
@@ -68,9 +70,21 @@ void GameClient::update(float deltaTime) {
         return;
     }
 
+    if (state_ == State::Connecting) {
+        return;
+    }
+
+    keepAliveTimer_ += deltaTime;
+    if (keepAliveTimer_ >= kKeepAliveIntervalSeconds) {
+        netClient_->send(serializeKeepAlive());
+        keepAliveTimer_ = std::fmod(keepAliveTimer_, kKeepAliveIntervalSeconds);
+    }
+
     if (state_ != State::Loading && state_ != State::Running) {
         return;
     }
+
+    worldClock_.update(deltaTime);
 
     if (state_ == State::Loading) {
         replayEntitySnapshots();
@@ -159,6 +173,13 @@ void GameClient::onServerPacket(const std::vector<uint8_t>& packet) {
             NetServerHello hello;
             if (deserializeServerHello(packet, hello)) {
                 handleServerHello(hello);
+            }
+            break;
+        }
+        case Payload::WorldTimeSync: {
+            WorldTime time;
+            if (deserializeWorldTime(packet, time)) {
+                worldClock_ = WorldClock(time);
             }
             break;
         }
@@ -251,6 +272,7 @@ void GameClient::handleServerHello(const NetServerHello& hello) {
     }
 
     localSessionId_ = hello.sessionId;
+    worldClock_ = WorldClock(hello.worldTime);
     chunkManager_.setCoreChunks(hello.coreChunks);
 
     entt::entity entity = actorWorld_.createPlayer(hello.actorId, hello.actorName, hello.sessionId, hello.position, hello.playerMode);
@@ -557,7 +579,7 @@ void GameClient::renderWorld() {
         break;
     }
 
-    renderContext_->render(actorWorld_, chunkManager_, chunkCuller_);
+    renderContext_->render(actorWorld_, chunkManager_, chunkCuller_, worldClock_.time());
 }
 
 void GameClient::updateRemoteInterpolation(float deltaTime) {

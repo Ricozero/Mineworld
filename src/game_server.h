@@ -49,6 +49,7 @@ private:
         uint32_t sessionId = 0;
         bool helloReceived = false;
         bool ready = false;
+        double worldTimeSyncTimer = 0.0;
         uint32_t lastProcessedInputSequence = 0;
         uint64_t lastCommandRequestId = 0;
 
@@ -97,6 +98,7 @@ private:
     CommandResponse onCommandRequest(std::optional<uint32_t> sessionId, const CommandRequest& command);
     bool onChatRequest(uint32_t sessionId, const std::string& text);
 
+    WorldClock worldClock_;
     ServerChunkManager chunkManager_;
     std::mt19937 randomEngine_{std::random_device{}()};
     VoxelWorld voxelWorld_;

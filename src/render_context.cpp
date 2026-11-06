@@ -50,8 +50,9 @@
 
 namespace {
 
-constexpr bgfx::ViewId kMainView = 0;
-constexpr bgfx::ViewId kImGuiView = 1;
+constexpr bgfx::ViewId kSkyView = 0;
+constexpr bgfx::ViewId kMainView = 1;
+constexpr bgfx::ViewId kImGuiView = 2;
 constexpr uint8_t kMenuClearColor = 0;
 constexpr uint8_t kSkyClearColor = 1;
 constexpr uint32_t kDepthLast = std::numeric_limits<uint32_t>::max();
@@ -89,6 +90,7 @@ struct PosColorVertex {
     float y;
     float z;
     uint32_t abgr;
+    uint32_t packedNormal = 0xff808080u;
 
     static bgfx::VertexLayout layout;
 };
@@ -110,10 +112,10 @@ void addQuad(MeshBuilder& mesh, const std::array<glm::vec3, 4>& corners, glm::ve
     assert(mesh.vertices.size() + 4 <= kMaxBatchVertices);
 
     const auto start = static_cast<uint16_t>(mesh.vertices.size());
-    const float shade = world_lighting::shade(worldNormal);
-    const uint32_t packedColor = glm::packUnorm4x8(glm::vec4(color * shade, 1.0f));
+    const uint32_t packedColor = glm::packUnorm4x8(glm::vec4(color, 1.0f));
+    const uint32_t normal = world_lighting::packNormal(worldNormal);
     for (const glm::vec3& corner : corners) {
-        mesh.vertices.push_back(PosColorVertex{corner.x, corner.y, corner.z, packedColor});
+        mesh.vertices.push_back(PosColorVertex{corner.x, corner.y, corner.z, packedColor, normal});
     }
 
     mesh.indices.push_back(start + 0);
@@ -405,6 +407,7 @@ bool RenderContext::initialize(int width, int height, const char* title, const s
     PosColorVertex::layout.begin()
         .add(bgfx::Attrib::Position, 3, bgfx::AttribType::Float)
         .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+        .add(bgfx::Attrib::Normal, 4, bgfx::AttribType::Uint8, true)
         .end();
 
     ImGuiVertex::layout.begin()
@@ -731,14 +734,16 @@ void RenderContext::setCamera(const TransformComponent& transform, entt::entity 
     }
 }
 
-void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller) {
+void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const WorldTime& time) {
     if (!window_ || !bgfxInitialized_) {
         return;
     }
 
     bgfx::setViewMode(kMainView, bgfx::ViewMode::DepthAscending);
     bgfx::setViewRect(kMainView, 0, 0, static_cast<uint16_t>(framebufferWidth_), static_cast<uint16_t>(framebufferHeight_));
-    bgfx::setViewClear(kMainView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 1.0f, 0, kSkyClearColor);
+    lighting_ = world_lighting::evaluate(time.phase());
+    bgfx::setPaletteColor(kSkyClearColor, lighting_.skyColor.r, lighting_.skyColor.g, lighting_.skyColor.b, 1.0f);
+    bgfx::setViewClear(kMainView, BGFX_CLEAR_DEPTH, 0u, 1.0f, 0);
 
     const glm::vec3 target = cameraPosition_ + cameraBasis().forward;
     const bx::Vec3 eye(cameraPosition_.x, cameraPosition_.y, cameraPosition_.z);
@@ -757,6 +762,11 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
         bx::Handedness::Right);
     bgfx::setViewTransform(kMainView, view, renderProjection);
     bgfx::touch(kMainView);
+
+    float skyView[16];
+    const glm::vec3 forward = cameraBasis().forward;
+    bx::mtxLookAt(skyView, bx::Vec3(0.0f, 0.0f, 0.0f), bx::Vec3(forward.x, forward.y, forward.z), bx::Vec3(0.0f, 1.0f, 0.0f), bx::Handedness::Right);
+    renderSky(lighting_, skyView, renderProjection);
 
     float cullingProjection[16];
     bx::mtxProj(
@@ -847,10 +857,18 @@ RenderContext::InGameMenuAction RenderContext::consumeInGameMenuAction() {
 }
 
 bool RenderContext::loadShaders() {
-    unlitShader_ = resources_.load<ShaderProgramRes>("unlit", {"vs_unlit.sc.bin", "fs_unlit.sc.bin"});
-    if (!unlitShader_) return false;
+    colorShader_ = resources_.load<ShaderProgramRes>("color", {"vs_color.sc.bin", "fs_color.sc.bin"});
+    if (!colorShader_) return false;
+    entityShader_ = resources_.load<ShaderProgramRes>("entity", {"vs_entity.sc.bin", "fs_entity.sc.bin"});
+    if (!entityShader_) return false;
     chunkShader_ = resources_.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
     if (!chunkShader_) return false;
+    constexpr const char* lightingNames[] = {"u_sunDirection", "u_sunColor", "u_moonColor", "u_ambientColor"};
+    for (size_t i = 0; i < lightingUniforms_.size(); ++i) {
+        const auto uniform = bgfx::createUniform(lightingNames[i], bgfx::UniformType::Vec4);
+        if (!bgfx::isValid(uniform)) return false;
+        lightingUniforms_[i] = uniform.idx;
+    }
     const bgfx::UniformHandle fadeUniform = bgfx::createUniform("u_chunkFade", bgfx::UniformType::Vec4);
     if (!bgfx::isValid(fadeUniform)) {
         logging::error("Failed to create chunk fade uniform");
@@ -864,9 +882,11 @@ bool RenderContext::loadShaders() {
 }
 
 void RenderContext::destroyShaders() {
-    unlitShader_ = {};
+    colorShader_ = {};
+    entityShader_ = {};
     chunkShader_ = {};
     blockTextures_ = {};
+    for (auto& uniform : lightingUniforms_) destroyHandle<bgfx::UniformHandle>(uniform);
     destroyHandle<bgfx::UniformHandle>(chunkFadeUniform_);
     destroyHandle<bgfx::UniformHandle>(blockTextureUniform_);
 }
@@ -989,14 +1009,81 @@ void RenderContext::shutdownImGui() {
     fallbackFontData_.clear();
 }
 
+void RenderContext::setLightingUniforms() {
+    const glm::vec4 values[] = {
+        glm::vec4(lighting_.sunDirection, 0.0f),
+        glm::vec4(lighting_.sunColor, 0.0f),
+        glm::vec4(lighting_.moonColor, 0.0f),
+        glm::vec4(lighting_.ambientColor, 0.0f),
+    };
+    for (size_t i = 0; i < lightingUniforms_.size(); ++i) bgfx::setUniform(bgfx::UniformHandle{lightingUniforms_[i]}, &values[i].x);
+}
+
+void RenderContext::renderSky(const world_lighting::Lighting& lighting, const float* view, const float* projection) {
+    MW_PROFILE_SCOPE("Render.Sky");
+    bgfx::setViewRect(kSkyView, 0, 0, static_cast<uint16_t>(framebufferWidth_), static_cast<uint16_t>(framebufferHeight_));
+    bgfx::setViewClear(kSkyView, BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH, 1.0f, 0, kSkyClearColor);
+    bgfx::setViewTransform(kSkyView, view, projection);
+    bgfx::touch(kSkyView);
+
+    const auto* shader = resources_.get(colorShader_);
+    if (!shader) return;
+    constexpr int kSegments = 32;
+    constexpr float kDistance = kFarPlane * 0.8f;
+    MeshBuilder disks;
+    disks.vertices.reserve((kSegments + 1) * 2);
+    disks.indices.reserve(kSegments * 3 * 2);
+    const auto appendDisk = [&](glm::vec3 direction, glm::vec3 color, float angularRadius) {
+        const float visibility = glm::smoothstep(-0.04f, 0.03f, direction.y);
+        if (visibility <= 0.0f) return;
+        const glm::vec3 reference = std::abs(direction.y) > 0.99f ? glm::vec3(0, 0, 1) : glm::vec3(0, 1, 0);
+        const glm::vec3 right = glm::normalize(glm::cross(direction, reference));
+        const glm::vec3 up = glm::cross(right, direction);
+        const glm::vec3 center = direction * kDistance;
+        const float radius = std::tan(glm::radians(angularRadius)) * kDistance;
+        const uint32_t packedColor = glm::packUnorm4x8(glm::vec4(glm::mix(lighting.skyColor, color, visibility), 1.0f));
+        const auto base = static_cast<uint16_t>(disks.vertices.size());
+        disks.vertices.push_back({center.x, center.y, center.z, packedColor});
+        for (int i = 0; i < kSegments; ++i) {
+            const float angle = static_cast<float>(i) / kSegments * 6.28318530718f;
+            const glm::vec3 position = center + radius * (right * std::cos(angle) + up * std::sin(angle));
+            disks.vertices.push_back({position.x, position.y, position.z, packedColor});
+            disks.indices.push_back(base);
+            disks.indices.push_back(static_cast<uint16_t>(base + i + 1));
+            disks.indices.push_back(static_cast<uint16_t>(base + (i + 1) % kSegments + 1));
+        }
+    };
+    appendDisk(lighting.sunDirection, lighting.sunDiskColor, 2.5f);
+    appendDisk(-lighting.sunDirection, lighting.moonDiskColor, 2.0f);
+    const auto vertexCount = static_cast<uint32_t>(disks.vertices.size());
+    const auto indexCount = static_cast<uint32_t>(disks.indices.size());
+    if (vertexCount == 0 || bgfx::getAvailTransientVertexBuffer(vertexCount, PosColorVertex::layout) < vertexCount ||
+        bgfx::getAvailTransientIndexBuffer(indexCount) < indexCount) return;
+    bgfx::TransientVertexBuffer vertices;
+    bgfx::TransientIndexBuffer indices;
+    bgfx::allocTransientVertexBuffer(&vertices, vertexCount, PosColorVertex::layout);
+    bgfx::allocTransientIndexBuffer(&indices, indexCount);
+    std::memcpy(vertices.data, disks.vertices.data(), vertexCount * sizeof(PosColorVertex));
+    std::memcpy(indices.data, disks.indices.data(), indexCount * sizeof(uint16_t));
+    float model[16];
+    bx::mtxIdentity(model);
+    bgfx::setTransform(model);
+    bgfx::setVertexBuffer(0, &vertices);
+    bgfx::setIndexBuffer(&indices);
+    bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
+    bgfx::submit(kSkyView, shader->program);
+}
+
 void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum) {
     MW_PROFILE_SCOPE("Render.World");
 
-    const auto* unlit = resources_.get(unlitShader_);
+    const auto* colorShader = resources_.get(colorShader_);
+    const auto* entityShader = resources_.get(entityShader_);
     const auto* chunk = resources_.get(chunkShader_);
     const auto* textures = resources_.get(blockTextures_);
-    if (!unlit || !chunk || !textures) return;
-    const bgfx::ProgramHandle unlitProgram = unlit->program;
+    if (!colorShader || !entityShader || !chunk || !textures) return;
+    const bgfx::ProgramHandle colorProgram = colorShader->program;
+    const bgfx::ProgramHandle entityProgram = entityShader->program;
     const bgfx::ProgramHandle chunkProgram = chunk->program;
     const ChunkRenderView renderData = chunkManager.renderData();
     const auto chunks = renderData.chunks;
@@ -1033,6 +1120,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 const float t = std::clamp(elapsedSeconds / kChunkFadeDuration.count(), 0.0f, 1.0f);
                 const float fade[4] = {t * t * (3.0f - 2.0f * t), 0.0f, 0.0f, 0.0f};
                 bgfx::setUniform(bgfx::UniformHandle{chunkFadeUniform_}, fade);
+                setLightingUniforms();
                 bgfx::setTexture(0, bgfx::UniformHandle{blockTextureUniform_}, textures->texture);
 
                 float model[16];
@@ -1074,7 +1162,8 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             const bool actorModel = player || registry.all_of<RobotComponent>(entity);
             const size_t requiredVertices = actorModel ? kPlayerModelVertexCount : kBoxVertexCount;
             if (entityBatch.vertices.size() + requiredVertices > kMaxBatchVertices) {
-                submitMeshBatch(entityBatch, unlitProgram.idx, kDepthLast);
+                setLightingUniforms();
+                submitMeshBatch(entityBatch, entityProgram.idx, kDepthLast);
                 entityBatch.vertices.clear();
                 entityBatch.indices.clear();
             }
@@ -1088,7 +1177,8 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             }
         }
 
-        submitMeshBatch(entityBatch, unlitProgram.idx, kDepthLast);
+        setLightingUniforms();
+        submitMeshBatch(entityBatch, entityProgram.idx, kDepthLast);
     }
 
     {
@@ -1098,7 +1188,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
             MeshBuilder selectionMesh;
             const glm::vec3 min = glm::vec3(blockSelection_->blockPos) - glm::vec3(0.002f);
             addLineBox(selectionMesh, min, glm::vec3(blockSelection_->blockPos) + glm::vec3(1.002f), srgbColor(1.0f, 1.0f, 1.0f));
-            submitLineBatch(selectionMesh, unlitProgram.idx, kDepthLast);
+            submitLineBatch(selectionMesh, colorProgram.idx, kDepthLast);
         }
 
         if (showChunkBorders_) {
@@ -1111,7 +1201,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                     continue;
                 }
                 if (lineBatch.vertices.size() + kLineBoxVertexCount > kMaxBatchVertices) {
-                    submitLineBatch(lineBatch, unlitProgram.idx, kDepthLast);
+                    submitLineBatch(lineBatch, colorProgram.idx, kDepthLast);
                     lineBatch.vertices.clear();
                     lineBatch.indices.clear();
                 }
@@ -1120,7 +1210,7 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
                 const glm::vec3 max = min + glm::vec3(static_cast<float>(ChunkLayout::kSize));
                 addLineBox(lineBatch, min, max, borderColor);
             }
-            submitLineBatch(lineBatch, unlitProgram.idx, kDepthLast);
+            submitLineBatch(lineBatch, colorProgram.idx, kDepthLast);
         }
     }
 }

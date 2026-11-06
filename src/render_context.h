@@ -20,6 +20,8 @@
 #include "text.h"
 #include "texture_array_resource.h"
 #include "texture_resource.h"
+#include "world_clock.h"
+#include "world_lighting.h"
 
 class ClientChunkManager;
 class ChunkCuller;
@@ -61,7 +63,7 @@ public:
     void appendConsoleLine(std::string text, bool success = true);
     void setGameActive(bool active) { gameActive_ = active; }
     void setCamera(const TransformComponent& transform, entt::entity localPlayer, bool modelVisible);
-    void render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller);
+    void render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const WorldTime& time);
     bool canSelectBlock() const { return mouseCaptured_ && !console_.open && !inGameMenuOpen_; }
     void setBlockSelection(std::optional<BlockHit> selection) { blockSelection_ = selection; }
     void resetInGameState();
@@ -74,7 +76,7 @@ public:
 private:
     // clang-format off
     enum class CursorMode { Hidden, Cross, XYZ, Count };
-    enum class CameraViewMode { FirstPerson, ThirdPersonFront, ThirdPersonBack, Count };
+    enum class CameraViewMode { FirstPerson, ThirdPersonBack, ThirdPersonFront, Count };
     enum class ProfilerMode { Hidden, Summary, Full, Count };
     // clang-format on
 
@@ -87,6 +89,8 @@ private:
     void updateDisplayMetrics();
 
     // Per-frame render helpers
+    void setLightingUniforms();
+    void renderSky(const world_lighting::Lighting& lighting, const float* view, const float* projection);
     void renderWorld(const ActorWorld& actorWorld, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum);
     void renderEntityNames(const ActorWorld& actorWorld, const float* viewProjection);
     void renderProfilerOverlay();
@@ -110,8 +114,11 @@ private:
     int framebufferHeight_ = 720;
     int windowWidth_ = 1280;
     int windowHeight_ = 720;
-    Handle<ShaderProgramRes> unlitShader_;
+    Handle<ShaderProgramRes> colorShader_;
+    Handle<ShaderProgramRes> entityShader_;
     Handle<ShaderProgramRes> chunkShader_;
+    std::array<uint16_t, 4> lightingUniforms_{0xffff, 0xffff, 0xffff, 0xffff};
+    world_lighting::Lighting lighting_ = world_lighting::evaluate(0);
     uint16_t chunkFadeUniform_ = 0xffff;
     Handle<TextureArrayRes> blockTextures_;
     uint16_t blockTextureUniform_ = 0xffff;

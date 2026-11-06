@@ -222,21 +222,19 @@ ChunkFaceConnectivity computeFaceConnectivity(const RowMasks& air) {
     return connectivity;
 }
 
-using ShadedColorTable = std::array<uint32_t, 6>;
-
-const ShadedColorTable& shadedColorTable() {
-    static const ShadedColorTable kTable = [] {
-        ShadedColorTable built{};
+using NormalTable = std::array<uint32_t, 6>;
+const NormalTable& normalTable() {
+    static const NormalTable kTable = [] {
+        NormalTable built{};
         for (size_t face = 0; face < kFaces.size(); ++face) {
-            const float shade = world_lighting::shade(glm::vec3(kFaces[face].normal));
-            built[face] = glm::packUnorm4x8(glm::vec4(glm::vec3(shade), 1.0f));
+            built[face] = world_lighting::packNormal(glm::vec3(kFaces[face].normal));
         }
         return built;
     }();
     return kTable;
 }
 
-void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t faceIndex, uint32_t color, int16_t layer) {
+void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t faceIndex, uint32_t normal, int16_t layer) {
     constexpr std::array<std::array<uint8_t, 2>, 4> uv = {{{0, 1}, {0, 0}, {1, 0}, {1, 1}}};
     for (size_t index = 0; index < 4; ++index) {
         const auto& corner = kFaces[faceIndex].corners[index];
@@ -246,7 +244,7 @@ void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t 
             static_cast<uint8_t>(vertexPos.y),
             static_cast<uint8_t>(vertexPos.z),
             0,
-            color,
+            normal,
             uv[index][0],
             uv[index][1],
             layer,
@@ -286,7 +284,7 @@ void buildChunkMesh(const VoxelWorld& voxelWorld, glm::ivec3 chunkPos, ChunkMesh
     out.vertices.reserve(faceCount * 4);
     assert(faceCount * 4 <= kMaxChunkMeshVertices);
 
-    const ShadedColorTable& colorTable = shadedColorTable();
+    const NormalTable& normals = normalTable();
     for (int y = 0; y < ChunkLayout::kSize; ++y) {
         for (int z = 0; z < ChunkLayout::kSize; ++z) {
             const size_t row = rowIndex(y, z);
@@ -304,7 +302,7 @@ void buildChunkMesh(const VoxelWorld& voxelWorld, glm::ivec3 chunkPos, ChunkMesh
                 assert(block.type < BlockType::Count);
                 for (size_t face = 0; face < faceMasks.size(); ++face) {
                     if ((faceMasks[face][row] & bit) != 0) {
-                        appendFace(out.vertices, glm::ivec3(x, y, z), face, colorTable[face], blockTextureLayer(block.type, face));
+                        appendFace(out.vertices, glm::ivec3(x, y, z), face, normals[face], blockTextureLayer(block.type, face));
                     }
                 }
             }

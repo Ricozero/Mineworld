@@ -670,4 +670,98 @@ TEST_F(BlockEditServerTest, LoadingSubscriberReceivesChangesAfterItsSnapshotWasS
     EXPECT_EQ(updates(4)[0].block, BlockData{});
 }
 
+TEST_F(GameServerNetworkTest, WorldTimeSyncUsesIndependentSessionTimers) {
+    auto transport = std::make_unique<FakeServer>();
+    auto* wire = transport.get();
+    GameServer server(std::move(transport));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
+    const auto sampleCount = [&](uint32_t sessionId) {
+        return std::count_if(wire->sent.begin(), wire->sent.end(), [&](const auto& event) {
+            return event.sessionId == sessionId && getPacketType(event.payload) == Payload::WorldTimeSync;
+        });
+    };
+    wire->connect(1);
+    server.update(0.0f);
+    server.update(0.5f);
+    wire->connect(2);
+    server.update(0.0f);
+    wire->sent.clear();
+    server.update(0.5f);
+    EXPECT_EQ(sampleCount(1), 1);
+    EXPECT_EQ(sampleCount(2), 0);
+    wire->sent.clear();
+    server.update(0.5f);
+    EXPECT_EQ(sampleCount(1), 0);
+    EXPECT_EQ(sampleCount(2), 1);
+    wire->sent.clear();
+    server.update(2.5f);
+    EXPECT_EQ(sampleCount(1), 1);
+    EXPECT_EQ(sampleCount(2), 1);
+    wire->sent.clear();
+    server.update(0.25f);
+    EXPECT_EQ(sampleCount(1), 0);
+    EXPECT_EQ(sampleCount(2), 0);
+    server.update(0.25f);
+    EXPECT_EQ(sampleCount(1), 0);
+    EXPECT_EQ(sampleCount(2), 1);
+}
+
+TEST_F(GameServerNetworkTest, SynchronizesWorldTimeWhileLoadingAndDropsFailedSamples) {
+    auto& config = AppConfig::instance();
+    config.dayLength = 120.0;
+    config.startHour = 23.8;
+    config.timeRate = 2.0;
+    auto transport = std::make_unique<FakeServer>();
+    auto* wire = transport.get();
+    GameServer server(std::move(transport));
+    ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
+    server.update(2.0f);
+    wire->connect(1);
+    server.update(0.0f);
+    NetServerHello hello;
+    ASSERT_TRUE(deserializeServerHello(wire->sent.front().payload, hello));
+    EXPECT_NEAR(hello.worldTime.seconds, 123.0, 1e-10);
+    EXPECT_DOUBLE_EQ(hello.worldTime.dayLength, 120.0);
+    wire->sent.clear();
+    wire->receive(1, serializeKeepAlive());
+    server.update(1.0f);
+    ASSERT_TRUE(wire->hasSession(1));
+    WorldTime sample;
+    int samples = 0;
+    for (const auto& event : wire->sent) {
+        if (deserializeWorldTime(event.payload, sample)) ++samples;
+    }
+    EXPECT_EQ(samples, 1);
+    EXPECT_NEAR(sample.seconds, 125.0, 1e-10);
+    EXPECT_TRUE(server.executeConsoleCommand("/timescale 0").success);
+    EXPECT_TRUE(server.executeConsoleCommand("/time 18").success);
+    EXPECT_FALSE(server.executeConsoleCommand("/time 24").success);
+    EXPECT_FALSE(server.executeConsoleCommand("/timescale -1").success);
+    const auto isWorldTimeSync = [](const auto& event) { return getPacketType(event.payload) == Payload::WorldTimeSync; };
+    wire->sent.clear();
+    wire->rejectedType = Payload::WorldTimeSync;
+    server.update(0.0f);
+    EXPECT_TRUE(std::none_of(wire->sent.begin(), wire->sent.end(), isWorldTimeSync));
+    wire->rejectedType = Payload::NONE;
+    wire->sent.clear();
+    server.update(0.0f);
+    EXPECT_TRUE(std::none_of(wire->sent.begin(), wire->sent.end(), isWorldTimeSync));
+    server.update(0.5f);
+    EXPECT_TRUE(std::none_of(wire->sent.begin(), wire->sent.end(), isWorldTimeSync));
+    server.update(0.5f);
+    const auto nextSample = std::find_if(wire->sent.begin(), wire->sent.end(), isWorldTimeSync);
+    ASSERT_NE(nextSample, wire->sent.end());
+    ASSERT_TRUE(deserializeWorldTime(nextSample->payload, sample));
+    EXPECT_DOUBLE_EQ(sample.rate, 0.0);
+    EXPECT_DOUBLE_EQ(sample.phase(), 0.75);
+    wire->sent.clear();
+    server.update(5.0f);
+    samples = 0;
+    for (const auto& event : wire->sent) {
+        if (deserializeWorldTime(event.payload, sample)) ++samples;
+    }
+    EXPECT_EQ(samples, 1) << "A delayed tick must not create a heartbeat burst";
+    EXPECT_DOUBLE_EQ(sample.phase(), 0.75);
+}
+
 }  // namespace

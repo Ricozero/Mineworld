@@ -91,6 +91,12 @@ std::vector<uint8_t> serializeClientReady() {
     });
 }
 
+std::vector<uint8_t> serializeKeepAlive() {
+    return finishMessage([](flatbuffers::FlatBufferBuilder& builder) {
+        return mineworld::net::CreateKeepAlive(builder);
+    });
+}
+
 std::vector<uint8_t> serializeServerHello(const NetServerHello& hello) {
     if (!isValidName(hello.actorName)) return {};
     return finishMessage([&](flatbuffers::FlatBufferBuilder& builder) {
@@ -110,7 +116,8 @@ std::vector<uint8_t> serializeServerHello(const NetServerHello& hello) {
             hello.yaw,
             hello.pitch,
             toWireEnum(hello.playerMode),
-            builder.CreateVectorOfStructs(coreChunks));
+            builder.CreateVectorOfStructs(coreChunks),
+            mineworld::net::CreateWorldTime(builder, hello.worldTime.seconds, hello.worldTime.dayLength, hello.worldTime.rate));
     });
 }
 
@@ -126,7 +133,10 @@ bool deserializeServerHello(std::span<const uint8_t> bytes, NetServerHello& outH
     const auto name = hello->actor_name() ? hello->actor_name()->string_view() : std::string_view{};
     if (!isValidName(name)) return false;
 
+    const auto* worldTime = hello->world_time();
+    if (!worldTime) return false;
     NetServerHello result;
+    result.worldTime = {worldTime->seconds(), worldTime->day_length(), worldTime->rate()};
     result.sessionId = hello->session_id();
     result.actorId = hello->actor_id();
     result.actorName = name;
@@ -141,6 +151,22 @@ bool deserializeServerHello(std::span<const uint8_t> bytes, NetServerHello& outH
         }
     }
     outHello = std::move(result);
+    return true;
+}
+
+std::vector<uint8_t> serializeWorldTime(const WorldTime& time) {
+    return finishMessage([&](flatbuffers::FlatBufferBuilder& builder) {
+        return mineworld::net::CreateWorldTimeSync(builder, mineworld::net::CreateWorldTime(builder, time.seconds, time.dayLength, time.rate));
+    });
+}
+
+bool deserializeWorldTime(std::span<const uint8_t> bytes, WorldTime& outTime) {
+    const auto* message = tryGetMessage(bytes);
+    const auto* sync = message ? message->payload_as_WorldTimeSync() : nullptr;
+    const auto* time = sync ? sync->time() : nullptr;
+    if (!time) return false;
+    const WorldTime result{time->seconds(), time->day_length(), time->rate()};
+    outTime = result;
     return true;
 }
 

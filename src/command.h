@@ -18,6 +18,8 @@ enum class CommandOperation : uint16_t {
     Help,
     CreateRobot,
     DestroyRobot,
+    Time,
+    TimeScale,
     Count,
 };
 

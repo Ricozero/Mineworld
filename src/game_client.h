@@ -72,6 +72,7 @@ private:
     void updateRemoteInterpolation(float deltaTime);
 
     // World
+    WorldClock worldClock_;
     VoxelWorld voxelWorld_;
     ActorWorld actorWorld_;
     ClientChunkManager chunkManager_;
@@ -90,6 +91,7 @@ private:
     std::string failureReason_;
     uint32_t localSessionId_ = 0;
     float secondsSincePacket_ = 0.0f;
+    double keepAliveTimer_ = 0.0;
     bool helloPending_ = true;
     bool disconnectSent_ = false;
     uint32_t nextInputSequence_ = 1;

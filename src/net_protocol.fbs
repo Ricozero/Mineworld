@@ -24,6 +24,16 @@ table ClientDisconnect {
 table ClientReady {
 }
 
+table KeepAlive {
+}
+
+table WorldTime {
+  seconds:double;
+  day_length:double;
+  rate:double;
+}
+
+
 table ServerHello {
   session_id:uint;
   actor_id:ulong;
@@ -33,6 +43,11 @@ table ServerHello {
   pitch:float;
   player_mode:ubyte;
   core_chunks:[IVec3];
+  world_time:WorldTime;
+}
+
+table WorldTimeSync {
+  time:WorldTime;
 }
 
 table ClientInput {
@@ -147,7 +162,9 @@ union NetMessagePayload {
   ClientHello,
   ClientDisconnect,
   ClientReady,
+  KeepAlive,
   ServerHello,
+  WorldTimeSync,
   ClientInput,
   EntitySnapshot,
   ChunkUpsertBatch,

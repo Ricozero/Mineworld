@@ -63,6 +63,18 @@ public:
         }
     }
 
+    double getDouble(std::string_view key, double fallback = 0.0) const {
+        auto it = entries_.find(std::string(key));
+        if (it == entries_.end()) {
+            return fallback;
+        }
+        try {
+            return std::stod(it->second);
+        } catch (...) {
+            return fallback;
+        }
+    }
+
 private:
     void parseLine(std::string_view line, std::string& section) {
         line = trim(line);
@@ -123,6 +135,11 @@ struct AppConfig {
     int chunkViewRadiusVertical = 2;
     float entityViewRadius = 128.0f;
 
+    // [world]
+    double dayLength = 1200.0;
+    double startHour = 10.0;
+    double timeRate = 1.0;
+
     // [physics]
     float gravity = 9.8f;
     float jumpSpeed = 5.0f;
@@ -144,19 +161,21 @@ struct AppConfig {
         graphicsApi = cfg.get("render.graphics_api", graphicsApi);
         vsync = cfg.getBool("render.vsync", vsync);
         fontPath = cfg.get("render.font_path", fontPath);
-        const float configuredFontSize = cfg.getFloat("render.font_size", fontSize);
-        if (configuredFontSize > 0.0f) fontSize = configuredFontSize;
+        fontSize = cfg.getFloat("render.font_size", fontSize);
         serverAddress = cfg.get("server.address", serverAddress);
         port = static_cast<uint16_t>(cfg.getInt("server.port", port));
         ticksPerSecond = cfg.getInt("server.ticks_per_second", ticksPerSecond);
         chunkViewRadiusHorizontal = cfg.getInt("server.chunk_view_radius_horizontal", chunkViewRadiusHorizontal);
         chunkViewRadiusVertical = cfg.getInt("server.chunk_view_radius_vertical", chunkViewRadiusVertical);
         entityViewRadius = cfg.getFloat("server.entity_view_radius", entityViewRadius);
+        dayLength = cfg.getDouble("world.day_length", dayLength);
+        startHour = cfg.getDouble("world.start_hour", startHour);
+        timeRate = cfg.getDouble("world.time_rate", timeRate);
         gravity = cfg.getFloat("physics.gravity", gravity);
         jumpSpeed = cfg.getFloat("physics.jump_speed", jumpSpeed);
         maxFallSpeed = cfg.getFloat("physics.max_fall_speed", maxFallSpeed);
-        walkingSprintMultiplier = cfg.getFloat("physics.walking_sprint_multiplier", cfg.getFloat("physics.survival_sprint_multiplier", walkingSprintMultiplier));
-        flyingSprintMultiplier = cfg.getFloat("physics.flying_sprint_multiplier", cfg.getFloat("physics.spectator_sprint_multiplier", flyingSprintMultiplier));
+        walkingSprintMultiplier = cfg.getFloat("physics.walking_sprint_multiplier", walkingSprintMultiplier);
+        flyingSprintMultiplier = cfg.getFloat("physics.flying_sprint_multiplier", flyingSprintMultiplier);
         airborneSpeedMultiplier = cfg.getFloat("physics.airborne_speed_multiplier", airborneSpeedMultiplier);
     }
 

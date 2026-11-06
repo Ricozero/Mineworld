@@ -17,6 +17,7 @@ Mineworld 是一个使用 C++20 开发的多人在线体素游戏实验项目
 - 聊天、调试命令、输入历史
 - 选中方块、方块破坏、方块放置
 - 生存、创造、旁观模式
+- 世界时钟、昼夜系统
 
 ## 构建
 
@@ -72,7 +73,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-- 昼夜系统
 - 源代码分文件夹
 
 ### 架构
@@ -108,7 +108,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 区块LOD，优化draw call
   - 区块边界用颜色表示不同加载状态
 - 方块
-  - 朝向顺序对应面顺序，增加24旋转态
+  - 增加24旋转态，按照方向渲染
   - 定义数据化
   - 非方形方块
   - 几何LOD
@@ -133,7 +133,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 - 队头阻塞时考虑 KCP 多通道
 - 字节令牌桶限制区块进入 KCP 的速率
-- Snapshot 和输入都可能停止发送时，增加 KeepAlive
 - 考虑公网：三次握手，NAT
 - 增加服务器错误，当前handleHandshake和onClientHello等地方出错会等待超时
 
