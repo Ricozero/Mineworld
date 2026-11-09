@@ -317,13 +317,12 @@ void GameServer::sendEntitySnapshot(Session& session, float deltaTime) {
     if (session.entitySnapshotTimer < interval) return;
 
     session.entitySnapshotTimer -= interval;
-    ++session.entitySnapshotSequence;
     std::vector<const NetActorState*> snapshotActors;
     const auto* transform = actorWorld_.registry().try_get<TransformComponent>(session.actor);
     if (transform) {
         actorManager_.selectSnapshot(transform->position, AppConfig::instance().entityViewRadius, snapshotActors);
     }
-    const auto payload = serializeEntitySnapshot(session.entitySnapshotSequence, snapshotActors, session.entitySnapshotBuilder);
+    const auto payload = serializeEntitySnapshot(snapshotActors, session.entitySnapshotBuilder);
     if (sendPacket(session.sessionId, payload)) {
         MW_PROFILE_COUNTER("Server.EntitySnapshotsOut", 1);
     }
@@ -727,9 +726,6 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
     if (sessionIt == sessions_.end() || !sessionIt->second.ready) {
         return;
     }
-    if (input.sequence <= sessionIt->second.lastProcessedInputSequence) {
-        return;
-    }
 
     auto& registry = actorWorld_.registry();
     const auto entity = sessionIt->second.actor;
@@ -744,7 +740,6 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
     if (auto* physics = registry.try_get<PhysicsComponent>(entity)) {
         physics->velocity = input.velocity;
     }
-    sessionIt->second.lastProcessedInputSequence = input.sequence;
 }
 
 void GameServer::onBlockEdit(uint32_t sessionId, const NetBlockEdit& edit) {

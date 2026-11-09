@@ -56,7 +56,6 @@ table ClientInput {
   yaw:float;
   pitch:float;
   player_mode:ubyte;
-  sequence:uint;
 }
 
 table ActorState {
@@ -71,7 +70,6 @@ table ActorState {
 }
 
 table EntitySnapshot {
-  sequence:uint;
   actors:[ActorState];
 }
 

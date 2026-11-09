@@ -50,11 +50,9 @@ private:
         bool helloReceived = false;
         bool ready = false;
         double worldTimeSyncTimer = 0.0;
-        uint32_t lastProcessedInputSequence = 0;
         uint64_t lastCommandRequestId = 0;
 
         entt::entity actor = entt::null;
-        uint32_t entitySnapshotSequence = 0;
         float entitySnapshotTimer = 0.0f;
         flatbuffers::FlatBufferBuilder entitySnapshotBuilder{kInitialEntitySnapshotBufferBytes};
 

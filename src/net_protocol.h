@@ -42,7 +42,6 @@ struct NetClientInput {
     float yaw = 0.0f;
     float pitch = 0.0f;
     PlayerMode playerMode = PlayerMode::Survival;
-    uint32_t sequence = 0;
 };
 
 struct NetActorState {
@@ -57,7 +56,6 @@ struct NetActorState {
 };
 
 struct NetEntitySnapshot {
-    uint32_t sequence = 0;
     std::vector<NetActorState> actors;
 };
 
@@ -102,7 +100,7 @@ bool deserializeWorldTime(std::span<const uint8_t> bytes, WorldTime& outTime);
 std::vector<uint8_t> serializeClientInput(const NetClientInput& input);
 bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outInput);
 
-std::vector<uint8_t> serializeEntitySnapshot(uint32_t sequence, std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder);
+std::vector<uint8_t> serializeEntitySnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder);
 bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot& outSnapshot);
 
 std::vector<uint8_t> serializeChunkUpsertBatch(std::span<const NetChunkUpsert> chunks, flatbuffers::FlatBufferBuilder& builder);

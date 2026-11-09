@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <limits>
+#include <vector>
 
 #include "chunk_mesh.h"
 #include "client_system.h"
@@ -359,9 +361,7 @@ void GameClient::sendInputToServer() {
             input.yaw == lastSentInput_->yaw && input.pitch == lastSentInput_->pitch && input.playerMode == lastSentInput_->playerMode) {
             return;
         }
-        input.sequence = nextInputSequence_;
         if (!netClient_->send(serializeClientInput(input))) return;
-        ++nextInputSequence_;
         lastSentInput_ = input;
         return;
     }
@@ -478,11 +478,12 @@ void GameClient::replayEntitySnapshots() {
 
     NetEntitySnapshot snapshot = std::move(entitySnapshotBuffer_.front());
     entitySnapshotBuffer_.pop_front();
-    if (snapshot.sequence <= lastEntitySnapshotSequence_) {
-        return;
-    }
+
     MW_PROFILE_COUNTER("Client.EntitySnapshotActors", static_cast<int64_t>(snapshot.actors.size()));
     auto& registry = actorWorld_.registry();
+    auto& interpolationStorage = registry.storage<InterpolationComponent>();
+    const size_t existingCount = interpolationStorage.size();
+    std::vector<bool> seen(existingCount, false);
     for (const auto& actor : snapshot.actors) {
         auto entity = actorWorld_.getEntity(actor.id);
         if (entity == entt::null) {
@@ -510,21 +511,25 @@ void GameClient::replayEntitySnapshots() {
         if (registry.all_of<SessionComponent>(entity)) {
             continue;
         }
-        registry.emplace_or_replace<ReplicationStateComponent>(entity, snapshot.sequence);
         auto& interpolation = registry.get_or_emplace<InterpolationComponent>(entity);
+        const size_t index = interpolationStorage.index(entity);
+        if (index < existingCount) {
+            seen[index] = true;
+        }
         interpolation.samples.push_back(InterpolationSample{actor.position, glm::vec3(actor.pitch, actor.yaw, 0.0f), actor.velocity, snapshotClock_});
         constexpr size_t kMaxSamples = 8;
         while (interpolation.samples.size() > kMaxSamples) {
             interpolation.samples.pop_front();
         }
     }
-    const auto view = registry.view<ReplicationStateComponent>(entt::exclude<SessionComponent>);
-    for (const auto entity : view) {
-        if (view.get<ReplicationStateComponent>(entity).lastSnapshotSequence != snapshot.sequence) {
-            actorWorld_.destroyEntity(entity);
-        }
+    std::vector<entt::entity> removed;
+    for (size_t index = 0; index < existingCount; ++index) {
+        if (seen[index]) continue;
+        const auto entity = interpolationStorage[index];
+        if (registry.all_of<SessionComponent>(entity)) continue;
+        removed.push_back(entity);
     }
-    lastEntitySnapshotSequence_ = snapshot.sequence;
+    for (const auto entity : removed) actorWorld_.destroyEntity(entity);
 }
 
 void GameClient::rebuildChunkMeshes() {

@@ -180,8 +180,7 @@ std::vector<uint8_t> serializeClientInput(const NetClientInput& input) {
             &velocity,
             input.yaw,
             input.pitch,
-            toWireEnum(input.playerMode),
-            input.sequence);
+            toWireEnum(input.playerMode));
     });
 }
 
@@ -199,11 +198,10 @@ bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outI
     outInput.yaw = input->yaw();
     outInput.pitch = input->pitch();
     outInput.playerMode = fromWireEnum(input->player_mode(), PlayerMode::Survival);
-    outInput.sequence = input->sequence();
     return true;
 }
 
-std::vector<uint8_t> serializeEntitySnapshot(uint32_t sequence, std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
+std::vector<uint8_t> serializeEntitySnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
     builder.Clear();
     std::vector<flatbuffers::Offset<mineworld::net::ActorState>> entries;
     entries.reserve(actors.size());
@@ -219,7 +217,7 @@ std::vector<uint8_t> serializeEntitySnapshot(uint32_t sequence, std::span<const 
             builder, actor.id, name, &position, &velocity, actor.yaw, actor.pitch,
             toWireEnum(actor.entityType), toWireEnum(actor.playerMode)));
     }
-    return finishMessage(builder, mineworld::net::CreateEntitySnapshot(builder, sequence, builder.CreateVector(entries)));
+    return finishMessage(builder, mineworld::net::CreateEntitySnapshot(builder, builder.CreateVector(entries)));
 }
 
 bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot& outSnapshot) {
@@ -233,7 +231,6 @@ bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot
     }
 
     NetEntitySnapshot result;
-    result.sequence = snapshot->sequence();
     if (const auto* actors = snapshot->actors()) {
         result.actors.reserve(actors->size());
         for (const mineworld::net::ActorState* actor : *actors) {

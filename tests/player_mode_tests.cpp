@@ -188,7 +188,7 @@ TEST(PlayerModeProtocolTest, EveryModeRoundTripsInHelloInputAndSnapshot) {
         actor.playerMode = mode;
         const NetActorState* actors[] = {&actor};
         NetEntitySnapshot decodedSnapshot;
-        ASSERT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(1, actors, builder), decodedSnapshot));
+        ASSERT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(actors, builder), decodedSnapshot));
         ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
         EXPECT_EQ(decodedSnapshot.actors[0].playerMode, mode);
     }

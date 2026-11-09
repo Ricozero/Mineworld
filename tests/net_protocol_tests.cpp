@@ -96,16 +96,34 @@ TEST(ChunkProtocolTest, UnknownCompressionFallsBackToUncompressedData) {
     }
 }
 
+TEST(InputProtocolTest, AllStateFieldsRoundTrip) {
+    const NetClientInput input{{1.0f, 2.0f, 3.0f}, {4.0f, 5.0f, 6.0f}, 0.7f, -0.8f, PlayerMode::Spectator};
+    NetClientInput decoded;
+    ASSERT_TRUE(deserializeClientInput(serializeClientInput(input), decoded));
+    EXPECT_EQ(decoded.position, input.position);
+    EXPECT_EQ(decoded.velocity, input.velocity);
+    EXPECT_FLOAT_EQ(decoded.yaw, input.yaw);
+    EXPECT_FLOAT_EQ(decoded.pitch, input.pitch);
+    EXPECT_EQ(decoded.playerMode, input.playerMode);
+}
+
+TEST(ActorProtocolTest, EmptySnapshotRoundTrip) {
+    flatbuffers::FlatBufferBuilder builder;
+    NetEntitySnapshot decoded{{{42, "old"}}};
+    ASSERT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot({}, builder), decoded));
+    EXPECT_TRUE(decoded.actors.empty());
+}
+
 TEST(ActorProtocolTest, IdNamesAndHelloRoundTrip) {
     flatbuffers::FlatBufferBuilder builder;
-    NetEntitySnapshot snapshot{1, {{1, ""}, {2, "同名"}, {3, "同名"}}};
+    NetEntitySnapshot snapshot{{{1, ""}, {2, "同名"}, {3, "同名"}}};
     snapshot.actors[0].entityType = EntityType::Robot;
     snapshot.actors[0].velocity = {1.0f, 2.0f, 3.0f};
     std::vector<const NetActorState*> actors;
     for (const auto& actor : snapshot.actors) {
         actors.push_back(&actor);
     }
-    const auto bytes = serializeEntitySnapshot(snapshot.sequence, actors, builder);
+    const auto bytes = serializeEntitySnapshot(actors, builder);
     ASSERT_FALSE(bytes.empty());
     const auto* wire = mineworld::net::GetNetMessage(bytes.data())->payload_as_EntitySnapshot();
     ASSERT_NE(wire, nullptr);
@@ -119,10 +137,10 @@ TEST(ActorProtocolTest, IdNamesAndHelloRoundTrip) {
     EXPECT_EQ(decoded.actors[2].name, "同名");
     EXPECT_EQ(decoded.actors[0].velocity, glm::vec3(1.0f, 2.0f, 3.0f));
     snapshot.actors[2].id = 2;
-    EXPECT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(snapshot.sequence, actors, builder), decoded));
+    EXPECT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(actors, builder), decoded));
     EXPECT_EQ(decoded.actors[2].id, 2u);
     snapshot.actors[0].id = 0;
-    EXPECT_TRUE(serializeEntitySnapshot(snapshot.sequence, actors, builder).empty());
+    EXPECT_TRUE(serializeEntitySnapshot(actors, builder).empty());
     NetServerHello hello;
     hello.sessionId = 7;
     hello.actorId = std::numeric_limits<ActorId>::max();
@@ -148,7 +166,7 @@ TEST(NameProtocolTest, RoundTripsMaximumUnicodeNames) {
         const NetActorState actor{1, name};
         const NetActorState* actors[] = {&actor};
         NetEntitySnapshot decodedSnapshot;
-        ASSERT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(1, actors, builder), decodedSnapshot));
+        ASSERT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(actors, builder), decodedSnapshot));
         ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
         EXPECT_EQ(decodedSnapshot.actors.front().name, name);
 
@@ -169,7 +187,7 @@ TEST(NameProtocolTest, RejectsInvalidNamesOnBothSides) {
         flatbuffers::FlatBufferBuilder builder;
         const NetActorState actor{1, name};
         const NetActorState* actors[] = {&actor};
-        EXPECT_TRUE(serializeEntitySnapshot(1, actors, builder).empty());
+        EXPECT_TRUE(serializeEntitySnapshot(actors, builder).empty());
         EXPECT_TRUE(serializeChatMessage({name, "hello"}).empty());
 
         builder.Clear();
@@ -182,11 +200,13 @@ TEST(NameProtocolTest, RejectsInvalidNamesOnBothSides) {
 
         builder.Clear();
         const auto wireActor = mineworld::net::CreateActorState(builder, 1, builder.CreateString(name));
-        const auto wireSnapshot = mineworld::net::CreateEntitySnapshot(builder, 1, builder.CreateVector(&wireActor, 1));
+        const auto wireSnapshot = mineworld::net::CreateEntitySnapshot(builder, builder.CreateVector(&wireActor, 1));
         mineworld::net::FinishNetMessageBuffer(builder, mineworld::net::CreateNetMessage(builder, Payload::EntitySnapshot, wireSnapshot.Union()));
-        NetEntitySnapshot decodedSnapshot{42, {}};
+        NetEntitySnapshot decodedSnapshot{{{42, "unchanged"}}};
         EXPECT_FALSE(deserializeEntitySnapshot({builder.GetBufferPointer(), builder.GetSize()}, decodedSnapshot));
-        EXPECT_EQ(decodedSnapshot.sequence, 42u);
+        ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
+        EXPECT_EQ(decodedSnapshot.actors.front().id, 42u);
+        EXPECT_EQ(decodedSnapshot.actors.front().name, "unchanged");
 
         builder.Clear();
         const auto wireChat = mineworld::net::CreateChatMessage(builder, builder.CreateString(name), builder.CreateString("hello"));

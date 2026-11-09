@@ -150,7 +150,6 @@ TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     server.update(0.0f);
     wire->receive(1, serializeClientReady());
     NetClientInput input;
-    input.sequence = 1;
     input.position = {0.0f, 128.0f, 0.0f};
     input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
@@ -181,7 +180,6 @@ TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     ASSERT_EQ(settled.upserts, 0) << "successful batches stayed pending";
 
     wire->receive(1, serializeClientReady());
-    input.sequence = 2;
     input.position = {2000.0f, 128.0f, 0.0f};
     wire->receive(1, serializeClientInput(input));
     wire->sent.clear();
@@ -196,7 +194,6 @@ TEST_F(GameServerNetworkTest, BudgetsCacheAndChunkSendRetry) {
     ASSERT_EQ(settled.unloads, 0) << "unloads remained pending after success";
 
     wire->rejectedType = Payload::ChunkUnloadBatch;
-    input.sequence = 3;
     input.position.x += 128.0f;
     wire->receive(1, serializeClientInput(input));
     wire->sent.clear();
@@ -296,7 +293,6 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     probe->world->setName(probe->world->getEntity(firstHello.actorId), "same player");
     probe->world->setName(probe->world->getEntity(secondHello.actorId), "same player");
     NetClientInput input;
-    input.sequence = 1;
     input.position = {160.0f, 128.0f, 0.0f};
     input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
@@ -339,7 +335,6 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     const auto entity = probe->world->createRobot(kActorId, "retained", {64.0f, 128.0f, 0.0f});
     wire->receive(1, serializeClientReady());
     NetClientInput input;
-    input.sequence = 1;
     input.position = {512.0f, 128.0f, 0.0f};
     input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
@@ -365,7 +360,6 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     EXPECT_TRUE(server.isSpawnReady());
     for (int y = -16; y < 16; ++y) EXPECT_NE(probe->terrain->findChunk({0, y, 0}), nullptr);
     EXPECT_EQ(probe->world->getEntity(kActorId), entity);
-    input.sequence = 2;
     input.position = {64.0f, 128.0f, 0.0f};
     wire->receive(1, serializeClientInput(input));
     for (int i = 0; i < 10; ++i) server.update(0.0f);
@@ -489,7 +483,6 @@ protected:
 
     void pose(uint32_t id, glm::vec3 position, float yaw = 0.0f, PlayerMode mode = PlayerMode::Survival) {
         NetClientInput input;
-        input.sequence = ++sequences[id];
         input.position = position;
         input.yaw = yaw;
         input.playerMode = mode;
@@ -513,7 +506,6 @@ protected:
     std::unique_ptr<GameServer> server;
     FakeServer* wire = nullptr;
     ActorWorldProbe* probe = nullptr;
-    std::unordered_map<uint32_t, uint32_t> sequences;
 };
 
 TEST_F(BlockEditServerTest, SuccessEchoesAuthorityToSenderAndOnlySubscribedPeers) {
@@ -542,7 +534,6 @@ TEST_F(BlockEditServerTest, CreativeModeKeepsVelocityAndCanPlaceAndBreak) {
     EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{});
 
     NetClientInput input;
-    input.sequence = ++sequences[1];
     input.position = {2.5f, 129.0f, 2.5f};
     input.velocity = {1, 2, 3};
     input.playerMode = PlayerMode::Spectator;

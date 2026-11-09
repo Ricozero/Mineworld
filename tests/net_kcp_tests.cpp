@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <chrono>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "net_kcp.h"
@@ -9,6 +13,97 @@
 namespace {
 
 using namespace test_support;
+
+TEST(KcpTransportTest, BidirectionalDeliverySurvivesLostReorderedAndDuplicateDatagrams) {
+    ensureLogger();
+    using Udp = asio::ip::udp;
+    asio::io_context io;
+    Udp::socket reservation(io, Udp::endpoint(Udp::v4(), 0));
+    const Udp::endpoint serverEndpoint(asio::ip::make_address("127.0.0.1"), reservation.local_endpoint().port());
+    reservation.close();
+    KcpServer server(io, serverEndpoint.port());
+    KcpClient client(io, 0);
+    Udp::socket relay(io, Udp::endpoint(Udp::v4(), 0));
+    relay.non_blocking(true);
+    std::optional<Udp::endpoint> clientEndpoint;
+    bool injectFaults = false;
+    std::array<bool, 2> dropped{};
+    size_t reorderedBatches = 0;
+    size_t duplicatedDatagrams = 0;
+    const auto forward = [&] {
+        std::vector<std::pair<Udp::endpoint, std::vector<uint8_t>>> pending;
+        for (;;) {
+            std::array<uint8_t, 1500> bytes;
+            Udp::endpoint sender;
+            asio::error_code error;
+            const auto size = relay.receive_from(asio::buffer(bytes), sender, 0, error);
+            if (error == asio::error::would_block || error == asio::error::try_again) break;
+            ASSERT_FALSE(error) << error.message();
+            const bool fromServer = sender == serverEndpoint;
+            if (!fromServer) clientEndpoint = sender;
+            ASSERT_TRUE(clientEndpoint.has_value());
+            if (injectFaults && !dropped[fromServer]) {
+                dropped[fromServer] = true;
+                continue;
+            }
+            pending.emplace_back(fromServer ? *clientEndpoint : serverEndpoint, std::vector<uint8_t>(bytes.begin(), bytes.begin() + size));
+        }
+        if (injectFaults && pending.size() > 1) {
+            std::reverse(pending.begin(), pending.end());
+            ++reorderedBatches;
+        }
+        for (const auto& [destination, bytes] : pending) {
+            relay.send_to(asio::buffer(bytes), destination);
+            if (injectFaults) {
+                relay.send_to(asio::buffer(bytes), destination);
+                ++duplicatedDatagrams;
+            }
+        }
+    };
+    const auto pump = [&] {
+        ASSERT_NO_FATAL_FAILURE(forward());
+        server.pump();
+        client.pump();
+    };
+    client.connect(Udp::endpoint(asio::ip::make_address("127.0.0.1"), relay.local_endpoint().port()));
+    ASSERT_NO_FATAL_FAILURE(pumpUntil(pump, [&] { return client.isConnected(); }));
+    NetEvent event;
+    ASSERT_TRUE(server.popEvent(event));
+    ASSERT_EQ(event.type, NetEventType::Connected);
+    const auto sessionId = event.sessionId;
+    ASSERT_TRUE(client.popEvent(event));
+    ASSERT_EQ(event.type, NetEventType::Connected);
+    injectFaults = true;
+    constexpr uint8_t kMessageCount = 12;
+    constexpr size_t kMessageBytes = 2500;
+    for (uint8_t i = 1; i <= kMessageCount; ++i) {
+        ASSERT_TRUE(client.send(std::vector<uint8_t>(kMessageBytes, i)));
+        ASSERT_TRUE(server.send(sessionId, std::vector<uint8_t>(kMessageBytes, 255 - i)));
+    }
+    client.flush();
+    server.flush();
+    uint8_t serverReceived = 0;
+    uint8_t clientReceived = 0;
+    ASSERT_NO_FATAL_FAILURE(pumpUntil(
+        [&] {
+            ASSERT_NO_FATAL_FAILURE(pump());
+            while (server.popEvent(event)) {
+                ASSERT_EQ(event.type, NetEventType::Packet);
+                ASSERT_LT(serverReceived, kMessageCount) << "duplicate client message";
+                EXPECT_EQ(event.payload, std::vector<uint8_t>(kMessageBytes, ++serverReceived));
+            }
+            while (client.popEvent(event)) {
+                ASSERT_EQ(event.type, NetEventType::Packet);
+                ASSERT_LT(clientReceived, kMessageCount) << "duplicate server message";
+                EXPECT_EQ(event.payload, std::vector<uint8_t>(kMessageBytes, 255 - ++clientReceived));
+            }
+        },
+        [&] { return serverReceived == kMessageCount && clientReceived == kMessageCount; }));
+    EXPECT_TRUE(dropped[0]);
+    EXPECT_TRUE(dropped[1]);
+    EXPECT_GT(reorderedBatches, 0u);
+    EXPECT_GT(duplicatedDatagrams, 0u);
+}
 
 TEST(KcpTransportTest, LoopbackOrderingCloseReconnectAndTimeout) {
     ensureLogger();

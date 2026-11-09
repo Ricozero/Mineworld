@@ -94,13 +94,11 @@ private:
     double keepAliveTimer_ = 0.0;
     bool helloPending_ = true;
     bool disconnectSent_ = false;
-    uint32_t nextInputSequence_ = 1;
     double inputSendTimerMs_ = 0.0;
     std::optional<NetClientInput> lastSentInput_;
 
     // Entity
     std::deque<NetEntitySnapshot> entitySnapshotBuffer_;
-    uint32_t lastEntitySnapshotSequence_ = 0;
     double snapshotClock_ = 0.0;
 
     // Message

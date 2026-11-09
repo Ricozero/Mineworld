@@ -20,10 +20,6 @@ struct ActorComponent {
     ActorId id = 0;
 };
 
-struct ReplicationStateComponent {
-    uint32_t lastSnapshotSequence = 0;
-};
-
 struct NameComponent {
     std::string name;
 };
