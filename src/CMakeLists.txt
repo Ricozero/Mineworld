@@ -49,7 +49,7 @@ add_custom_target(mineworld_shader_tools
 add_dependencies(mineworld mineworld_shader_tools)
 
 # Generate FlatBuffers code
-set(MINEWORLD_FBS_SCHEMA ${CMAKE_CURRENT_SOURCE_DIR}/net_protocol.fbs)
+set(MINEWORLD_FBS_SCHEMA ${CMAKE_CURRENT_SOURCE_DIR}/net/net_protocol.fbs)
 set(MINEWORLD_FBS_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(MINEWORLD_FBS_GEN_HEADER ${MINEWORLD_FBS_GEN_DIR}/net_protocol_generated.h)
 

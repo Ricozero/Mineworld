@@ -2,10 +2,10 @@
 
 #include <limits>
 
-#include "actor_world.h"
-#include "block_interaction.h"
-#include "player_model.h"
-#include "voxel_world.h"
+#include "actor/actor_world.h"
+#include "actor/player_model.h"
+#include "chunk/voxel_world.h"
+#include "gameplay/block_interaction.h"
 
 namespace {
 

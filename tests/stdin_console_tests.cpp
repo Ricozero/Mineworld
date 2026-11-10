@@ -12,8 +12,8 @@
 #include <utility>
 #include <vector>
 
-#include "stdin_console.h"
-#include "text.h"
+#include "common/stdin_console.h"
+#include "common/text.h"
 
 namespace {
 

@@ -2,12 +2,12 @@
 
 #include <limits>
 
-#include "chunk.h"
+#include "chunk/chunk.h"
 #include "chunk_test_support.h"
-#include "command.h"
-#include "net_protocol.h"
+#include "common/text.h"
+#include "gameplay/command.h"
+#include "net/net_protocol.h"
 #include "test_support.h"
-#include "text.h"
 
 namespace {
 

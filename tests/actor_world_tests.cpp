@@ -1,9 +1,9 @@
 #include <gtest/gtest.h>
 
-#include "actor_world.h"
-#include "server_actor_manager.h"
+#include "actor/actor_world.h"
+#include "common/text.h"
+#include "server/server_actor_manager.h"
 #include "test_support.h"
-#include "text.h"
 
 namespace {
 

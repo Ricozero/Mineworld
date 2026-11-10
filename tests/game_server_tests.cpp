@@ -6,9 +6,9 @@
 #include <thread>
 #include <vector>
 
-#include "game_server.h"
+#include "common/text.h"
 #include "game_test_support.h"
-#include "text.h"
+#include "server/game_server.h"
 
 namespace {
 

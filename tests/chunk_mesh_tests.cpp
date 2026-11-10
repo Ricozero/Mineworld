@@ -6,10 +6,10 @@
 #include <queue>
 #include <vector>
 
-#include "block_visual.h"
-#include "chunk_mesh.h"
+#include "chunk/voxel_world.h"
 #include "chunk_test_support.h"
-#include "voxel_world.h"
+#include "render/block_visual.h"
+#include "render/chunk_mesh.h"
 
 namespace {
 

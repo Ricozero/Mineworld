@@ -73,8 +73,6 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
 
 ## 计划
 
-- 源代码分文件夹
-
 ### 架构
 
 - 事件系统
@@ -120,6 +118,11 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
     - 每连接记录可见实体及最后成功发送的版本；首次进入视野或版本变化时发送实体状态。全局 bool 变化标志不能在第一个连接发送后清除，发送失败也不能推进连接记录。
     - 协议增加全量/增量标识和显式移除 ID 列表；实体离开视野或被销毁时发送移除，重新进入视野时发送完整状态。所有实体及可见集合均不变时不发送快照，连接保活继续使用现有消息。
     - 客户端按增量更新并保留未出现的实体；同时处理静止后恢复移动的插值时间，避免跨静止期间做长距离插值。验证多连接、发送失败、视野出入、销毁和模式切换。
+- 代码结构
+  - render_context.cpp拆分
+  - game_client.cpp拆分
+  - game_server.cpp拆分
+  - main.cpp拆分
 
 ### 玩法
 

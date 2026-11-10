@@ -6,7 +6,7 @@
 #include <iostream>
 #include <vector>
 
-#include "chunk.h"
+#include "chunk/chunk.h"
 #include "chunk_test_support.h"
 
 namespace {

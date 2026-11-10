@@ -3,8 +3,8 @@
 #include <array>
 #include <limits>
 
+#include "common/text.h"
 #include "test_support.h"
-#include "text.h"
 
 namespace {
 

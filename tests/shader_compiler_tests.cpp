@@ -9,8 +9,8 @@
 #include <system_error>
 #include <thread>
 
-#include "shader_compiler.h"
-#include "shader_resource.h"
+#include "resource/shader_compiler.h"
+#include "resource/shader_resource.h"
 #include "test_support.h"
 
 namespace {

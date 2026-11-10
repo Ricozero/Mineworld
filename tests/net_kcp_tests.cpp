@@ -7,7 +7,7 @@
 #include <utility>
 #include <vector>
 
-#include "net_kcp.h"
+#include "net/net_kcp.h"
 #include "test_support.h"
 
 namespace {

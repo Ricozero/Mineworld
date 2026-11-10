@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "chunk_test_support.h"
-#include "server_chunk_manager.h"
+#include "server/server_chunk_manager.h"
 
 namespace {
 

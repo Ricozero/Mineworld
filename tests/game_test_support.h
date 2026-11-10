@@ -6,14 +6,14 @@
 #include <unordered_set>
 #include <utility>
 
-#include "actor_world.h"
-#include "config.h"
-#include "game_server.h"
-#include "net_interface.h"
-#include "net_protocol.h"
-#include "system.h"
+#include "actor/actor_world.h"
+#include "actor/system.h"
+#include "chunk/voxel_world.h"
+#include "common/config.h"
+#include "net/net_interface.h"
+#include "net/net_protocol.h"
+#include "server/game_server.h"
 #include "test_support.h"
-#include "voxel_world.h"
 
 namespace test_support {
 

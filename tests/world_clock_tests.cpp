@@ -2,9 +2,9 @@
 
 #include <limits>
 
-#include "net_protocol.h"
-#include "world_clock.h"
-#include "world_lighting.h"
+#include "net/net_protocol.h"
+#include "render/world_lighting.h"
+#include "world/world_clock.h"
 
 namespace {
 

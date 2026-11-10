@@ -5,7 +5,7 @@
 #include <cstdint>
 #include <random>
 
-#include "chunk_data.h"
+#include "chunk/chunk_data.h"
 
 namespace test_support {
 

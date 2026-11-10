@@ -4,11 +4,11 @@
 #include <filesystem>
 #include <fstream>
 
-#include "color_space.h"
-#include "imgui_texture.h"
+#include "common/color_space.h"
+#include "render/imgui_texture.h"
+#include "resource/texture_array_resource.h"
+#include "resource/texture_image.h"
 #include "test_support.h"
-#include "texture_array_resource.h"
-#include "texture_image.h"
 
 namespace {
 

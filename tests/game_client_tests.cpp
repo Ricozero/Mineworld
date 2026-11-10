@@ -5,10 +5,10 @@
 #include <memory>
 #include <vector>
 
-#include "game_client.h"
-#include "game_server.h"
+#include "client/game_client.h"
+#include "common/profiler.h"
 #include "game_test_support.h"
-#include "profiler.h"
+#include "server/game_server.h"
 
 namespace {
 

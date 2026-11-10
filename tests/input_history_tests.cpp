@@ -1,6 +1,6 @@
 #include <gtest/gtest.h>
 
-#include "input_history.h"
+#include "common/input_history.h"
 
 namespace {
 

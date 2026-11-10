@@ -10,9 +10,9 @@
 #include <string_view>
 #include <thread>
 
-#include "log.h"
-#include "stdin_console.h"
-#include "text.h"
+#include "common/log.h"
+#include "common/stdin_console.h"
+#include "common/text.h"
 
 namespace {
 

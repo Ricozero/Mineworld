@@ -2,7 +2,7 @@
 
 #include <limits>
 
-#include "command.h"
+#include "gameplay/command.h"
 
 namespace {
 

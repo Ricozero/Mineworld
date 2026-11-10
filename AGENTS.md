@@ -22,7 +22,7 @@
 - 临时 C++ 验证文件放在仓库内、`src/` 外的专用目录，避免被源码 glob 编入正式程序。编译时复用目标所需的 C++20、`/utf-8`、宏定义、运行库及依赖设置；fmt 的 Unicode 支持要求 `/utf-8`。
 - 临时验证优先使用公开接口。不要通过 `#define private public` 调用另一个编译单元中的私有方法；MSVC 的符号修饰包含访问级别，这种做法会导致链接失败。
 - 不要直接修改 `build/`、`bin/` 或其他生成产物。
-- FlatBuffers 协议源文件是 `src/net_protocol.fbs`。协议变更同时更新 `src/net_protocol.h` 和 `src/net_protocol.cpp`，不要修改 `build/src/generated/net_protocol_generated.h`。
+- FlatBuffers 协议源文件是 `src/net/net_protocol.fbs`。协议变更同时更新 `src/net/net_protocol.h` 和 `src/net/net_protocol.cpp`，不要修改 `build/src/generated/net_protocol_generated.h`。
 
 ### Windows 构建命令
 

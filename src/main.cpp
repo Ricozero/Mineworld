@@ -18,15 +18,15 @@
 #include <system_error>
 #endif
 
-#include "config.h"
-#include "game_client.h"
-#include "game_server.h"
-#include "log.h"
-#include "profiler.h"
-#include "render_context.h"
-#include "resource_manager.h"
-#include "stdin_console.h"
-#include "text.h"
+#include "client/game_client.h"
+#include "common/config.h"
+#include "common/log.h"
+#include "common/profiler.h"
+#include "common/stdin_console.h"
+#include "common/text.h"
+#include "render/render_context.h"
+#include "resource/resource_manager.h"
+#include "server/game_server.h"
 
 namespace {
 

@@ -1,9 +1,9 @@
 #include <bgfx/bgfx.h>
 #include <gtest/gtest.h>
 
-#include "client_chunk_manager.h"
+#include "chunk/voxel_world.h"
+#include "client/client_chunk_manager.h"
 #include "test_support.h"
-#include "voxel_world.h"
 
 namespace {
 

@@ -1,11 +1,11 @@
 #include <gtest/gtest.h>
 
-#include "actor_simulation.h"
-#include "actor_world.h"
-#include "block_interaction.h"
-#include "config.h"
-#include "net_protocol.h"
-#include "voxel_world.h"
+#include "actor/actor_simulation.h"
+#include "actor/actor_world.h"
+#include "chunk/voxel_world.h"
+#include "common/config.h"
+#include "gameplay/block_interaction.h"
+#include "net/net_protocol.h"
 
 namespace {
 

@@ -1,0 +1,281 @@
+#include "actor/actor_simulation.h"
+
+#include <algorithm>
+#include <cmath>
+#include <glm/glm.hpp>
+#include <limits>
+
+#include "actor/entity.h"
+#include "chunk/block.h"
+#include "chunk/chunk_layout.h"
+#include "chunk/voxel_world.h"
+#include "common/config.h"
+#include "common/orientation.h"
+
+namespace {
+
+constexpr float kCollisionEpsilon = 0.001f;
+constexpr float kGroundProbeDistance = 0.05f;
+
+struct Aabb {
+    glm::vec3 min;
+    glm::vec3 max;
+};
+
+Aabb colliderBounds(const TransformComponent& transform, const BoxColliderComponent& collider) {
+    const glm::vec3 center = transform.position + collider.offset;
+    const glm::vec3 halfSize = collider.size * 0.5f;
+    return Aabb{center - halfSize, center + halfSize};
+}
+
+glm::ivec3 inclusiveMaxBlock(glm::vec3 max) {
+    return ChunkLayout::worldToBlock(max - glm::vec3(kCollisionEpsilon));
+}
+
+bool isFlyingPlayer(entt::registry& registry, entt::entity entity) {
+    const auto* player = registry.try_get<PlayerComponent>(entity);
+    return player && player_rules::movement[player->mode] == PlayerMovement::Flying;
+}
+
+BlockQueryResult findCollisionBoundary(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider, int axis, float delta, float& boundary) {
+    const Aabb current = colliderBounds(transform, collider);
+    Aabb previous = current;
+    previous.min[axis] -= delta;
+    previous.max[axis] -= delta;
+    const Aabb swept{glm::min(previous.min, current.min), glm::max(previous.max, current.max)};
+    const glm::ivec3 minBlock = ChunkLayout::worldToBlock(swept.min);
+    const glm::ivec3 maxBlock = inclusiveMaxBlock(swept.max);
+
+    bool collided = false;
+    boundary = delta > 0.0f ? std::numeric_limits<float>::max() : std::numeric_limits<float>::lowest();
+    for (int x = minBlock.x; x <= maxBlock.x; ++x) {
+        for (int y = minBlock.y; y <= maxBlock.y; ++y) {
+            for (int z = minBlock.z; z <= maxBlock.z; ++z) {
+                const glm::ivec3 blockPos(x, y, z);
+                const BlockQueryResult blockResult = voxelWorld.queryBlock(blockPos);
+                if (blockResult == BlockQueryResult::Unknown) {
+                    return BlockQueryResult::Unknown;
+                }
+                if (blockResult == BlockQueryResult::Empty) {
+                    continue;
+                }
+
+                const float blockBoundary = delta > 0.0f ? static_cast<float>(blockPos[axis]) : static_cast<float>(blockPos[axis] + 1);
+                if (delta > 0.0f) {
+                    if (blockBoundary < previous.max[axis] - kCollisionEpsilon || blockBoundary > current.max[axis]) {
+                        continue;
+                    }
+                } else if (blockBoundary > previous.min[axis] + kCollisionEpsilon || blockBoundary < current.min[axis]) {
+                    continue;
+                }
+
+                collided = true;
+                boundary = delta > 0.0f ? std::min(boundary, blockBoundary) : std::max(boundary, blockBoundary);
+            }
+        }
+    }
+
+    return collided ? BlockQueryResult::Solid : BlockQueryResult::Empty;
+}
+
+BlockQueryResult testCollision(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider) {
+    const Aabb bounds = colliderBounds(transform, collider);
+    const glm::ivec3 minBlock = ChunkLayout::worldToBlock(bounds.min);
+    const glm::ivec3 maxBlock = inclusiveMaxBlock(bounds.max);
+
+    bool collided = false;
+    for (int x = minBlock.x; x <= maxBlock.x; ++x) {
+        for (int y = minBlock.y; y <= maxBlock.y; ++y) {
+            for (int z = minBlock.z; z <= maxBlock.z; ++z) {
+                const BlockQueryResult result = voxelWorld.queryBlock({x, y, z});
+                if (result == BlockQueryResult::Unknown) {
+                    return BlockQueryResult::Unknown;
+                }
+                if (result == BlockQueryResult::Solid) {
+                    collided = true;
+                }
+            }
+        }
+    }
+    return collided ? BlockQueryResult::Solid : BlockQueryResult::Empty;
+}
+
+bool areChunksLoadedInBounds(const VoxelWorld& voxelWorld, const glm::vec3& min, const glm::vec3& max) {
+    const glm::ivec3 minBlock = ChunkLayout::worldToBlock(min);
+    const glm::ivec3 maxBlock = inclusiveMaxBlock(max);
+    const glm::ivec3 minChunk = ChunkLayout::blockToChunk(minBlock);
+    const glm::ivec3 maxChunk = ChunkLayout::blockToChunk(maxBlock);
+
+    for (int x = minChunk.x; x <= maxChunk.x; ++x) {
+        for (int y = minChunk.y; y <= maxChunk.y; ++y) {
+            for (int z = minChunk.z; z <= maxChunk.z; ++z) {
+                if (voxelWorld.findChunk({x, y, z}) == nullptr) {
+                    return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool areSweptBoxChunksLoaded(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider, const glm::vec3& movement) {
+    const Aabb current = colliderBounds(transform, collider);
+    Aabb swept{glm::min(current.min, current.min + movement), glm::max(current.max, current.max + movement)};
+    swept.min.y -= kGroundProbeDistance;
+    return areChunksLoadedInBounds(voxelWorld, swept.min, swept.max);
+}
+
+bool moveWithCollision(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity, float deltaTime) {
+    auto& transform = registry.get<TransformComponent>(entity);
+    auto& physics = registry.get<PhysicsComponent>(entity);
+    const auto& collider = registry.get<BoxColliderComponent>(entity);
+
+    physics.isGrounded = false;
+    const glm::vec3 movement = physics.velocity * deltaTime;
+    const glm::vec3 halfSize = collider.size * 0.5f;
+
+    for (int axis = 0; axis < 3; ++axis) {
+        const float delta = movement[axis];
+        if (std::abs(delta) <= std::numeric_limits<float>::epsilon()) {
+            continue;
+        }
+
+        transform.position[axis] += delta;
+        float boundary = 0.0f;
+        const BlockQueryResult result = findCollisionBoundary(voxelWorld, transform, collider, axis, delta, boundary);
+        if (result == BlockQueryResult::Unknown) {
+            return false;
+        }
+        if (result == BlockQueryResult::Empty) {
+            continue;
+        }
+
+        if (delta > 0.0f) {
+            transform.position[axis] = boundary - collider.offset[axis] - halfSize[axis] - kCollisionEpsilon;
+        } else {
+            transform.position[axis] = boundary - collider.offset[axis] + halfSize[axis] + kCollisionEpsilon;
+            if (axis == 1) {
+                physics.isGrounded = true;
+            }
+        }
+        physics.velocity[axis] = 0.0f;
+    }
+
+    if (!physics.isGrounded) {
+        TransformComponent probe = transform;
+        probe.position.y -= kGroundProbeDistance;
+        const BlockQueryResult result = testCollision(voxelWorld, probe, collider);
+        if (result == BlockQueryResult::Unknown) {
+            return false;
+        }
+        physics.isGrounded = result == BlockQueryResult::Solid;
+    }
+    physics.acceleration = glm::vec3(0.0f);
+    return true;
+}
+
+float movementSpeed(entt::registry& registry, entt::entity entity, const ControllerInputComponent& input) {
+    if (registry.all_of<PlayerComponent>(entity)) {
+        const auto& player = registry.get<PlayerComponent>(entity);
+        const bool flying = isFlyingPlayer(registry, entity);
+        const float baseSpeed = flying ? player.flyingMoveSpeed : player.walkingMoveSpeed;
+        const float multiplier = flying ? AppConfig::instance().flyingSprintMultiplier : AppConfig::instance().walkingSprintMultiplier;
+        return input.sprint ? baseSpeed * multiplier : baseSpeed;
+    }
+    if (registry.all_of<RobotComponent>(entity)) {
+        return registry.get<RobotComponent>(entity).moveSpeed;
+    }
+    return 0.0f;
+}
+
+}  // namespace
+
+namespace actor_simulation {
+
+void applyControllerInput(entt::registry& registry, entt::entity entity, bool consumeJump) {
+    if (!registry.all_of<TransformComponent, PhysicsComponent, ControllerInputComponent>(entity)) {
+        return;
+    }
+
+    const auto& transform = registry.get<TransformComponent>(entity);
+    auto& input = registry.get<ControllerInputComponent>(entity);
+    auto& physics = registry.get<PhysicsComponent>(entity);
+    const float speed = movementSpeed(registry, entity, input);
+
+    if (isFlyingPlayer(registry, entity)) {
+        const orientation::Basis basis = orientation::fromYawPitchDegrees(transform.rotation.y, transform.rotation.x);
+        glm::vec3 move = basis.transform(glm::vec3(input.move.x, 0.0f, input.move.z)) + glm::vec3(0.0f, input.move.y, 0.0f);
+        if (glm::dot(move, move) > 1.0f) {
+            move = glm::normalize(move);
+        }
+        physics.velocity = move * speed;
+    } else {
+        const orientation::Basis basis = orientation::fromYawPitchDegrees(transform.rotation.y, 0.0f);
+        glm::vec3 move = basis.transform(glm::vec3(input.move.x, 0.0f, input.move.z));
+        if (glm::dot(move, move) > 1.0f) {
+            move = glm::normalize(move);
+        }
+        const float airborneMultiplier = physics.isGrounded ? 1.0f : AppConfig::instance().airborneSpeedMultiplier;
+        physics.velocity.x = move.x * speed * airborneMultiplier;
+        physics.velocity.z = move.z * speed * airborneMultiplier;
+        if (input.jump && physics.isGrounded) {
+            physics.velocity.y = AppConfig::instance().jumpSpeed;
+            physics.isGrounded = false;
+        }
+    }
+
+    if (consumeJump) {
+        input.jump = false;
+    }
+}
+
+void refreshGrounded(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity) {
+    if (!registry.all_of<TransformComponent, PhysicsComponent, BoxColliderComponent>(entity)) {
+        return;
+    }
+    auto& physics = registry.get<PhysicsComponent>(entity);
+    if (physics.isGrounded) {
+        return;
+    }
+
+    TransformComponent probe = registry.get<TransformComponent>(entity);
+    probe.position.y -= kGroundProbeDistance;
+    const BlockQueryResult result = testCollision(voxelWorld, probe, registry.get<BoxColliderComponent>(entity));
+    if (result != BlockQueryResult::Unknown) {
+        physics.isGrounded = result == BlockQueryResult::Solid;
+    }
+}
+
+void simulatePhysics(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity, float deltaTime) {
+    if (!registry.all_of<TransformComponent, PhysicsComponent>(entity)) {
+        return;
+    }
+
+    auto& transform = registry.get<TransformComponent>(entity);
+    auto& physics = registry.get<PhysicsComponent>(entity);
+
+    const glm::vec3 initialPosition = transform.position;
+    const bool initialGrounded = physics.isGrounded;
+    if (physics.useGravity && !physics.isGrounded) {
+        physics.velocity.y -= AppConfig::instance().gravity * deltaTime;
+        physics.velocity.y = std::max(physics.velocity.y, -AppConfig::instance().maxFallSpeed);
+    }
+
+    physics.velocity += physics.acceleration * deltaTime;
+    const glm::vec3 movement = physics.velocity * deltaTime;
+    if (registry.all_of<BoxColliderComponent>(entity)) {
+        const auto& collider = registry.get<BoxColliderComponent>(entity);
+        if (!areSweptBoxChunksLoaded(voxelWorld, transform, collider, movement) ||
+            !moveWithCollision(voxelWorld, registry, entity, deltaTime)) {
+            transform.position = initialPosition;
+            physics.velocity = glm::vec3(0.0f);
+            physics.acceleration = glm::vec3(0.0f);
+            physics.isGrounded = initialGrounded;
+        }
+    } else {
+        transform.position += movement;
+        physics.acceleration = glm::vec3(0.0f);
+    }
+}
+
+}  // namespace actor_simulation

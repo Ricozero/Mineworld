@@ -5,7 +5,7 @@
 #include <string>
 #include <type_traits>
 
-#include "resource_manager.h"
+#include "resource/resource_manager.h"
 
 namespace {
 
