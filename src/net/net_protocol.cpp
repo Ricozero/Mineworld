@@ -201,7 +201,7 @@ bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outI
     return true;
 }
 
-std::vector<uint8_t> serializeEntitySnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
+std::vector<uint8_t> serializeActorSnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
     builder.Clear();
     std::vector<flatbuffers::Offset<mineworld::net::ActorState>> entries;
     entries.reserve(actors.size());
@@ -215,22 +215,22 @@ std::vector<uint8_t> serializeEntitySnapshot(std::span<const NetActorState* cons
         const auto velocity = toFbVec3(actor.velocity);
         entries.push_back(mineworld::net::CreateActorState(
             builder, actor.id, name, &position, &velocity, actor.yaw, actor.pitch,
-            toWireEnum(actor.entityType), toWireEnum(actor.playerMode)));
+            toWireEnum(actor.actorType), toWireEnum(actor.playerMode)));
     }
-    return finishMessage(builder, mineworld::net::CreateEntitySnapshot(builder, builder.CreateVector(entries)));
+    return finishMessage(builder, mineworld::net::CreateActorSnapshot(builder, builder.CreateVector(entries)));
 }
 
-bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot& outSnapshot) {
+bool deserializeActorSnapshot(std::span<const uint8_t> bytes, NetActorSnapshot& outSnapshot) {
     const mineworld::net::NetMessage* message = tryGetMessage(bytes);
-    if (!message || message->payload_type() != mineworld::net::NetMessagePayload::EntitySnapshot) {
+    if (!message || message->payload_type() != mineworld::net::NetMessagePayload::ActorSnapshot) {
         return false;
     }
-    const mineworld::net::EntitySnapshot* snapshot = message->payload_as_EntitySnapshot();
+    const mineworld::net::ActorSnapshot* snapshot = message->payload_as_ActorSnapshot();
     if (!snapshot) {
         return false;
     }
 
-    NetEntitySnapshot result;
+    NetActorSnapshot result;
     if (const auto* actors = snapshot->actors()) {
         result.actors.reserve(actors->size());
         for (const mineworld::net::ActorState* actor : *actors) {
@@ -246,7 +246,7 @@ bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot
                 fromFbVec3(actor->velocity()),
                 actor->yaw(),
                 actor->pitch(),
-                fromWireEnum(actor->entity_type(), EntityType::Actor),
+                fromWireEnum(actor->actor_type(), ActorType::Actor),
                 fromWireEnum(actor->player_mode(), PlayerMode::Survival),
             });
         }

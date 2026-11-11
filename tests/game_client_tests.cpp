@@ -55,7 +55,7 @@ protected:
         auto transport = std::make_unique<FakeClient>();
         clientWire_ = transport.get();
         client_ = std::make_unique<GameClient>(nullptr, std::move(transport));
-        auto system = std::make_unique<ActorWorldProbe>();
+        auto system = std::make_unique<ActorManagerProbe>();
         clientProbe_ = system.get();
         client_->registerSystem(std::move(system));
     }
@@ -77,16 +77,16 @@ protected:
         client_->update(0.0f);
         ASSERT_TRUE(client_->isSessionReady()) << "client did not finish core terrain loading";
         client_->update(0.0f);
-        ASSERT_NE(clientProbe_->world, nullptr) << "client systems did not run";
+        ASSERT_NE(clientProbe_->actorManager, nullptr) << "client systems did not run";
     }
 
-    void receiveSnapshot(const NetEntitySnapshot& snapshot) {
+    void receiveSnapshot(const NetActorSnapshot& snapshot) {
         std::vector<const NetActorState*> actors;
         actors.reserve(snapshot.actors.size());
         for (const auto& actor : snapshot.actors) {
             actors.push_back(&actor);
         }
-        clientWire_->receive(serializeEntitySnapshot(actors, builder_));
+        clientWire_->receive(serializeActorSnapshot(actors, builder_));
         client_->update(0.0f);
     }
 
@@ -113,7 +113,7 @@ protected:
 
     std::unique_ptr<GameClient> client_;
     FakeClient* clientWire_ = nullptr;
-    ActorWorldProbe* clientProbe_ = nullptr;
+    ActorManagerProbe* clientProbe_ = nullptr;
     flatbuffers::FlatBufferBuilder builder_;
 };
 
@@ -150,8 +150,8 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
     ASSERT_TRUE(deserializeClientInput(clientWire_->sent.back(), input));
     EXPECT_EQ(input.position, hello.position);
     EXPECT_EQ(input.playerMode, hello.playerMode);
-    ASSERT_NE(clientProbe_->terrain, nullptr);
-    EXPECT_EQ(clientProbe_->terrain->getBlock({0, 0, 0}).type, BlockType::Stone);
+    ASSERT_NE(clientProbe_->chunkMap, nullptr);
+    EXPECT_EQ(clientProbe_->chunkMap->getBlock({0, 0, 0}).type, BlockType::Stone);
 
     client_->disconnect();
     EXPECT_EQ(client_->state(), GameClient::State::Disconnecting);
@@ -160,8 +160,8 @@ TEST_F(GameClientNetworkTest, HeadlessWaitsForAllCoreDataThenSendsInputAndDiscon
 
 TEST_F(GameClientNetworkTest, InputRateUsesLatestStateAtTwoThousandFramesPerSecond) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
-    auto& registry = clientProbe_->world->registry();
-    auto& transform = registry.get<TransformComponent>(clientProbe_->world->getEntity(1));
+    auto& registry = clientProbe_->actorManager->registry();
+    auto& transform = registry.get<TransformComponent>(clientProbe_->actorManager->getEntity(1));
     double peakUpdateMs = 0.0;
     const auto start = std::chrono::steady_clock::now();
     for (int frame = 1; frame <= 2000; ++frame) {
@@ -189,7 +189,7 @@ TEST_F(GameClientNetworkTest, UnchangedInputDoesNotSendUntilStateChanges) {
                   return getPacketType(packet) == Payload::KeepAlive;
               }),
               5);
-    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    auto& transform = clientProbe_->actorManager->registry().get<TransformComponent>(clientProbe_->actorManager->getEntity(1));
     transform.position.x += 0.1f;
     client_->update(0.05f);
     const auto inputs = sentInputs();
@@ -201,8 +201,8 @@ TEST_F(GameClientNetworkTest, UnchangedInputDoesNotSendUntilStateChanges) {
 
 TEST_F(GameClientNetworkTest, InputDetectsEveryReplicatedStateField) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
-    auto& registry = clientProbe_->world->registry();
-    const auto local = clientProbe_->world->getEntity(1);
+    auto& registry = clientProbe_->actorManager->registry();
+    const auto local = clientProbe_->actorManager->getEntity(1);
     auto& transform = registry.get<TransformComponent>(local);
     transform.position.y += 0.001f;
     client_->update(0.05f);
@@ -227,7 +227,7 @@ TEST_F(GameClientNetworkTest, InputDetectsEveryReplicatedStateField) {
 
 TEST_F(GameClientNetworkTest, LongFrameDiscardsMissedInputPeriods) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
-    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    auto& transform = clientProbe_->actorManager->registry().get<TransformComponent>(clientProbe_->actorManager->getEntity(1));
     transform.position.x = 3.0f;
     client_->update(1.23f);
     auto inputs = sentInputs();
@@ -250,7 +250,7 @@ TEST_F(GameClientNetworkTest, FailedInitialInputRetriesLatestState) {
     ASSERT_TRUE(deserializeClientInput(clientWire_->lastRejected, rejected));
     EXPECT_FLOAT_EQ(rejected.position.x, 2.5f);
     clientWire_->rejectedType = Payload::NONE;
-    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    auto& transform = clientProbe_->actorManager->registry().get<TransformComponent>(clientProbe_->actorManager->getEntity(1));
     transform.position.x = 3.0f;
     client_->update(0.049f);
     EXPECT_TRUE(sentInputs().empty());
@@ -263,7 +263,7 @@ TEST_F(GameClientNetworkTest, FailedInitialInputRetriesLatestState) {
 
 TEST_F(GameClientNetworkTest, FailedInputDoesNotCommitStateOrReplayOldState) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
-    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    auto& transform = clientProbe_->actorManager->registry().get<TransformComponent>(clientProbe_->actorManager->getEntity(1));
     transform.position.x = 3.0f;
     clientWire_->rejectedType = Payload::ClientInput;
     client_->update(0.05f);
@@ -285,7 +285,7 @@ TEST_F(GameClientNetworkTest, FailedInputDoesNotCommitStateOrReplayOldState) {
 
 TEST_F(GameClientNetworkTest, DisconnectedClientDoesNotSendInput) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
-    auto& transform = clientProbe_->world->registry().get<TransformComponent>(clientProbe_->world->getEntity(1));
+    auto& transform = clientProbe_->actorManager->registry().get<TransformComponent>(clientProbe_->actorManager->getEntity(1));
     transform.position.x += 0.01f;
     client_->disconnect();
     clientWire_->sent.clear();
@@ -318,83 +318,83 @@ TEST_F(GameClientNetworkTest, RenameUnnamedActorsRemovalAndReentry) {
     hello.position = {1.0f, 2.0f, 3.0f};
     hello.coreChunks = {{0, 0, 0}};
     ASSERT_NO_FATAL_FAILURE(beginSession(hello));
-    NetEntitySnapshot snapshot{{{1, "renamed local"}, {2, "same"}, {3, "same"}, {4, ""}}};
-    for (auto& actor : snapshot.actors) actor.entityType = EntityType::Robot;
-    snapshot.actors[0].entityType = EntityType::Player;
+    NetActorSnapshot snapshot{{{1, "renamed local"}, {2, "same"}, {3, "same"}, {4, ""}}};
+    for (auto& actor : snapshot.actors) actor.actorType = ActorType::Robot;
+    snapshot.actors[0].actorType = ActorType::Player;
     receiveSnapshot(snapshot);
     EXPECT_EQ(client_->state(), GameClient::State::Loading);
     ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
-    auto& world = *clientProbe_->world;
-    const auto local = world.getEntity(1);
-    const auto localEffect = world.createActor(99, {});
-    const auto remote = world.getEntity(2);
+    auto& actorManager = *clientProbe_->actorManager;
+    const auto local = actorManager.getEntity(1);
+    const auto localEffect = actorManager.createActor(99, {});
+    const auto remote = actorManager.getEntity(2);
     ASSERT_NE(remote, kNullEntity);
-    EXPECT_EQ(world.registry().get<TransformComponent>(local).position, glm::vec3(1.0f, 2.0f, 3.0f));
-    EXPECT_EQ(world.registry().get<NameComponent>(local).name, "renamed local");
-    EXPECT_TRUE(world.registry().all_of<RandomMovementComponent>(remote));
-    EXPECT_EQ(world.registry().get<InterpolationComponent>(remote).samples.size(), 1u);
-    EXPECT_FALSE(world.registry().all_of<InterpolationComponent>(local));
-    EXPECT_FALSE(world.registry().all_of<NameComponent>(world.getEntity(4)));
+    EXPECT_EQ(actorManager.registry().get<TransformComponent>(local).position, glm::vec3(1.0f, 2.0f, 3.0f));
+    EXPECT_EQ(actorManager.registry().get<NameComponent>(local).name, "renamed local");
+    EXPECT_TRUE(actorManager.registry().all_of<RandomMovementComponent>(remote));
+    EXPECT_EQ(actorManager.registry().get<InterpolationComponent>(remote).samples.size(), 1u);
+    EXPECT_FALSE(actorManager.registry().all_of<InterpolationComponent>(local));
+    EXPECT_FALSE(actorManager.registry().all_of<NameComponent>(actorManager.getEntity(4)));
     snapshot.actors = {{2, "new name", {16.0f, 0.0f, 0.0f}}, {4, ""}};
     receiveSnapshot(snapshot);
-    EXPECT_EQ(world.getEntity(2), remote);
-    EXPECT_EQ(world.registry().get<NameComponent>(remote).name, "new name");
-    EXPECT_EQ(world.registry().get<InterpolationComponent>(remote).samples.size(), 2u);
-    EXPECT_EQ(world.getEntity(3), kNullEntity);
-    EXPECT_TRUE(world.registry().valid(local));
-    EXPECT_TRUE(world.registry().valid(localEffect));
+    EXPECT_EQ(actorManager.getEntity(2), remote);
+    EXPECT_EQ(actorManager.registry().get<NameComponent>(remote).name, "new name");
+    EXPECT_EQ(actorManager.registry().get<InterpolationComponent>(remote).samples.size(), 2u);
+    EXPECT_EQ(actorManager.getEntity(3), kNullEntity);
+    EXPECT_TRUE(actorManager.registry().valid(local));
+    EXPECT_TRUE(actorManager.registry().valid(localEffect));
     receiveSnapshot(snapshot);
-    EXPECT_EQ(world.getEntity(2), remote);
-    EXPECT_EQ(world.registry().get<InterpolationComponent>(remote).samples.size(), 3u);
-    receiveSnapshot(NetEntitySnapshot{{{2, ""}}});
-    EXPECT_FALSE(world.registry().all_of<NameComponent>(remote));
-    receiveSnapshot(NetEntitySnapshot{});
-    EXPECT_EQ(world.getEntity(2), kNullEntity);
-    receiveSnapshot(NetEntitySnapshot{{{2, "back"}}});
-    EXPECT_NE(world.getEntity(2), kNullEntity);
-    EXPECT_EQ(world.registry().get<InterpolationComponent>(world.getEntity(2)).samples.size(), 1u);
+    EXPECT_EQ(actorManager.getEntity(2), remote);
+    EXPECT_EQ(actorManager.registry().get<InterpolationComponent>(remote).samples.size(), 3u);
+    receiveSnapshot(NetActorSnapshot{{{2, ""}}});
+    EXPECT_FALSE(actorManager.registry().all_of<NameComponent>(remote));
+    receiveSnapshot(NetActorSnapshot{});
+    EXPECT_EQ(actorManager.getEntity(2), kNullEntity);
+    receiveSnapshot(NetActorSnapshot{{{2, "back"}}});
+    EXPECT_NE(actorManager.getEntity(2), kNullEntity);
+    EXPECT_EQ(actorManager.registry().get<InterpolationComponent>(actorManager.getEntity(2)).samples.size(), 1u);
     client_->disconnect();
-    receiveSnapshot(NetEntitySnapshot{});
+    receiveSnapshot(NetActorSnapshot{});
     EXPECT_EQ(client_->state(), GameClient::State::Disconnecting);
-    EXPECT_NE(world.getEntity(2), kNullEntity);
+    EXPECT_NE(actorManager.getEntity(2), kNullEntity);
 }
 
 class SnapshotMembershipTest : public GameClientNetworkTest, public testing::WithParamInterface<size_t> {};
 
 TEST_P(SnapshotMembershipTest, BatchRemovalAndReentryPreserveLocalEntities) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
-    auto& world = *clientProbe_->world;
-    auto& registry = world.registry();
-    const auto local = world.getEntity(1);
-    const auto localEffect = world.createActor(99, {});
+    auto& actorManager = *clientProbe_->actorManager;
+    auto& registry = actorManager.registry();
+    const auto local = actorManager.getEntity(1);
+    const auto localEffect = actorManager.createActor(99, {});
     registry.emplace<InterpolationComponent>(local);
     constexpr ActorId kFirstRemoteId = ActorId{1} << 48;
-    NetEntitySnapshot full;
+    NetActorSnapshot full;
     for (size_t i = 0; i < GetParam(); ++i) {
         full.actors.push_back({kFirstRemoteId + i, "", {static_cast<float>(i), 0.0f, 0.0f}});
     }
     receiveSnapshot(full);
-    for (const auto& actor : full.actors) ASSERT_NE(world.getEntity(actor.id), entt::entity(entt::null));
-    NetEntitySnapshot changed;
+    for (const auto& actor : full.actors) ASSERT_NE(actorManager.getEntity(actor.id), entt::entity(entt::null));
+    NetActorSnapshot changed;
     for (size_t i = 1; i < full.actors.size(); i += 2) changed.actors.push_back(full.actors[i]);
     if (!changed.actors.empty()) changed.actors.push_back(changed.actors.front());
     constexpr size_t kNewActors = 17;
     for (size_t i = 0; i < kNewActors; ++i) changed.actors.push_back({kFirstRemoteId + GetParam() + i, ""});
     receiveSnapshot(changed);
     for (size_t i = 0; i < full.actors.size(); ++i) {
-        EXPECT_EQ(world.getEntity(full.actors[i].id) != entt::null, i % 2 != 0);
+        EXPECT_EQ(actorManager.getEntity(full.actors[i].id) != entt::null, i % 2 != 0);
     }
-    for (const auto& actor : changed.actors) ASSERT_NE(world.getEntity(actor.id), entt::entity(entt::null));
+    for (const auto& actor : changed.actors) ASSERT_NE(actorManager.getEntity(actor.id), entt::entity(entt::null));
     receiveSnapshot(changed);
-    for (const auto& actor : changed.actors) ASSERT_NE(world.getEntity(actor.id), entt::entity(entt::null));
+    for (const auto& actor : changed.actors) ASSERT_NE(actorManager.getEntity(actor.id), entt::entity(entt::null));
     receiveSnapshot({});
-    for (const auto& actor : changed.actors) EXPECT_EQ(world.getEntity(actor.id), entt::entity(entt::null));
+    for (const auto& actor : changed.actors) EXPECT_EQ(actorManager.getEntity(actor.id), entt::entity(entt::null));
     EXPECT_TRUE(registry.valid(local));
     EXPECT_TRUE(registry.valid(localEffect));
     EXPECT_TRUE(registry.all_of<InterpolationComponent>(local));
     receiveSnapshot(full);
     for (const auto& actor : full.actors) {
-        const auto entity = world.getEntity(actor.id);
+        const auto entity = actorManager.getEntity(actor.id);
         ASSERT_NE(entity, entt::entity(entt::null));
         EXPECT_EQ(registry.get<InterpolationComponent>(entity).samples.size(), 1u);
     }
@@ -408,13 +408,13 @@ TEST_F(GameClientNetworkTest, LargeSnapshotsRetainRemoveAndReenter) {
     ASSERT_NO_FATAL_FAILURE(beginInputSession());
     constexpr size_t kActorCount = 10'000;
     constexpr int kRounds = 16;
-    NetEntitySnapshot full;
+    NetActorSnapshot full;
     for (size_t i = 0; i < kActorCount; ++i) full.actors.push_back({1000 + i, ""});
     std::vector<const NetActorState*> actors;
     for (const auto& actor : full.actors) actors.push_back(&actor);
-    const auto fullPacket = serializeEntitySnapshot(actors, builder_);
-    const auto emptyPacket = serializeEntitySnapshot({}, builder_);
-    auto& world = *clientProbe_->world;
+    const auto fullPacket = serializeActorSnapshot(actors, builder_);
+    const auto emptyPacket = serializeActorSnapshot({}, builder_);
+    auto& actorManager = *clientProbe_->actorManager;
     const auto measure = [&](const char* scenario, const std::vector<uint8_t>& before, const std::vector<uint8_t>& packet, bool populated) {
         double updateTotalMs = 0.0;
         double updatePeakMs = 0.0;
@@ -432,12 +432,12 @@ TEST_F(GameClientNetworkTest, LargeSnapshotsRetainRemoveAndReenter) {
             updateTotalMs += updateMs;
             updatePeakMs = std::max(updatePeakMs, updateMs);
             const auto snapshot = profiler.snapshot();
-            const auto replay = std::find_if(snapshot.scopes.begin(), snapshot.scopes.end(), [](const auto& scope) { return scope.name == "Client.ReplayEntitySnapshots"; });
+            const auto replay = std::find_if(snapshot.scopes.begin(), snapshot.scopes.end(), [](const auto& scope) { return scope.name == "Client.ApplyNextActorSnapshot"; });
             ASSERT_NE(replay, snapshot.scopes.end());
             replayTotalMs += replay->curMs;
             replayPeakMs = std::max(replayPeakMs, replay->curMs);
-            for (const auto& actor : full.actors) ASSERT_EQ(world.getEntity(actor.id) != entt::null, populated);
-            EXPECT_NE(world.getEntity(1), entt::entity(entt::null));
+            for (const auto& actor : full.actors) ASSERT_EQ(actorManager.getEntity(actor.id) != entt::null, populated);
+            EXPECT_NE(actorManager.getEntity(1), entt::entity(entt::null));
         }
         RecordProperty(std::string(scenario) + "_update_total_ms", std::to_string(updateTotalMs));
         RecordProperty(std::string(scenario) + "_update_peak_ms", std::to_string(updatePeakMs));
@@ -453,14 +453,14 @@ TEST_F(GameClientNetworkTest, LargeSnapshotsRetainRemoveAndReenter) {
     ASSERT_NO_FATAL_FAILURE(measure("reenter", emptyPacket, fullPacket, true));
 }
 
-TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
+TEST_F(GameClientNetworkTest, ActorInterestIndependentOfTerrainAndCoreChunks) {
     auto& config = AppConfig::instance();
-    config.entityViewRadius = 40.0f;
+    config.actorViewRadius = 40.0f;
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     wire->rejectedType = Payload::ChunkUpsertBatch;
     GameServer server(std::move(transport));
-    auto system = std::make_unique<ActorWorldProbe>();
+    auto system = std::make_unique<ActorManagerProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
     ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
@@ -469,32 +469,32 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
     NetServerHello hello;
     for (const auto& packet : wire->sent) deserializeServerHello(packet.payload, hello);
     ASSERT_NE(hello.actorId, 0u);
-    ASSERT_NE(probe->world, nullptr);
+    ASSERT_NE(probe->actorManager, nullptr);
     const glm::vec3 origin = hello.position;
-    probe->world->createActor(100, origin + glm::vec3(40.0f, 0.0f, 0.0f));
-    probe->world->createActor(101, origin + glm::vec3(-40.0f, 0.0f, 0.0f));
-    probe->world->createActor(102, origin + glm::vec3(0.0f, 40.0f, 0.0f));
+    probe->actorManager->createActor(100, origin + glm::vec3(40.0f, 0.0f, 0.0f));
+    probe->actorManager->createActor(101, origin + glm::vec3(-40.0f, 0.0f, 0.0f));
+    probe->actorManager->createActor(102, origin + glm::vec3(0.0f, 40.0f, 0.0f));
     const glm::vec3 chunkMin = glm::vec3(ChunkLayout::worldToChunk(origin) * ChunkLayout::kSize);
     glm::vec3 farCoreCorner;
     for (int axis = 0; axis < 3; ++axis) {
         farCoreCorner[axis] = chunkMin[axis] + (origin[axis] - chunkMin[axis] >= 8.0f ? -15.5f : 31.5f);
     }
-    const auto coreActor = probe->world->createActor(103, farCoreCorner);
-    probe->world->createActor(104, origin + glm::vec3(31.0f, 0.0f, 0.0f));
-    const auto corePos = ChunkLayout::worldToChunk(probe->world->registry().get<TransformComponent>(coreActor).position);
+    const auto coreActor = probe->actorManager->createActor(103, farCoreCorner);
+    probe->actorManager->createActor(104, origin + glm::vec3(31.0f, 0.0f, 0.0f));
+    const auto corePos = ChunkLayout::worldToChunk(probe->actorManager->registry().get<TransformComponent>(coreActor).position);
     ASSERT_NE(std::find(hello.coreChunks.begin(), hello.coreChunks.end(), corePos), hello.coreChunks.end());
 
     NetServerHello clientHello = hello;
     clientHello.coreChunks = {ChunkLayout::worldToChunk(origin)};
     ASSERT_NO_FATAL_FAILURE(beginSession(clientHello));
     ASSERT_NO_FATAL_FAILURE(loadCoreChunks(clientHello));
-    auto& clientWorld = *clientProbe_->world;
-    const auto local = clientWorld.getEntity(hello.actorId);
+    auto& clientActorManager = *clientProbe_->actorManager;
+    const auto local = clientActorManager.getEntity(hello.actorId);
     const std::vector<NetChunkUnload> unloads{{clientHello.coreChunks.front()}};
     clientWire_->receive(serializeChunkUnloadBatch(unloads, builder_));
     client_->update(0.0f);
-    EXPECT_EQ(clientProbe_->terrain->findChunk(clientHello.coreChunks.front()), nullptr);
-    const auto receiveSnapshot = [&](NetEntitySnapshot& snapshot) {
+    EXPECT_EQ(clientProbe_->chunkMap->findChunk(clientHello.coreChunks.front()), nullptr);
+    const auto receiveSnapshot = [&](NetActorSnapshot& snapshot) {
         wire->sent.clear();
         server.update(0.1f);
         EXPECT_TRUE(std::none_of(wire->sent.begin(), wire->sent.end(), [](const NetEvent& event) {
@@ -504,15 +504,15 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
         this->receiveSnapshot(snapshot);
     };
 
-    NetEntitySnapshot first;
+    NetActorSnapshot first;
     ASSERT_NO_FATAL_FAILURE(receiveSnapshot(first));
     EXPECT_EQ(first.actors.size(), 5u);
     EXPECT_EQ(getPacketType(wire->lastRejected), Payload::ChunkUpsertBatch);
-    EXPECT_NE(clientWorld.getEntity(100), entt::entity(entt::null));
-    EXPECT_NE(clientWorld.getEntity(101), entt::entity(entt::null));
-    EXPECT_NE(clientWorld.getEntity(102), entt::entity(entt::null));
-    EXPECT_EQ(clientWorld.getEntity(103), entt::entity(entt::null));
-    EXPECT_NE(clientWorld.getEntity(104), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(100), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(101), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(102), entt::entity(entt::null));
+    EXPECT_EQ(clientActorManager.getEntity(103), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(104), entt::entity(entt::null));
 
     wire->receive(1, serializeClientReady());
     NetClientInput input;
@@ -520,35 +520,35 @@ TEST_F(GameClientNetworkTest, EntityInterestIndependentOfTerrainAndCoreChunks) {
     input.playerMode = PlayerMode::Spectator;
     ASSERT_EQ(ChunkLayout::worldToChunk(input.position), ChunkLayout::worldToChunk(origin));
     wire->receive(1, serializeClientInput(input));
-    NetEntitySnapshot moved;
+    NetActorSnapshot moved;
     ASSERT_NO_FATAL_FAILURE(receiveSnapshot(moved));
     EXPECT_EQ(moved.actors.size(), 3u);
-    EXPECT_NE(clientWorld.getEntity(100), entt::entity(entt::null));
-    EXPECT_EQ(clientWorld.getEntity(101), entt::entity(entt::null));
-    EXPECT_EQ(clientWorld.getEntity(102), entt::entity(entt::null));
-    EXPECT_NE(probe->world->getEntity(101), entt::entity(entt::null));
-    EXPECT_NE(probe->world->getEntity(102), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(100), entt::entity(entt::null));
+    EXPECT_EQ(clientActorManager.getEntity(101), entt::entity(entt::null));
+    EXPECT_EQ(clientActorManager.getEntity(102), entt::entity(entt::null));
+    EXPECT_NE(probe->actorManager->getEntity(101), entt::entity(entt::null));
+    EXPECT_NE(probe->actorManager->getEntity(102), entt::entity(entt::null));
 
     input.position = origin;
     wire->receive(1, serializeClientInput(input));
-    NetEntitySnapshot returned;
+    NetActorSnapshot returned;
     ASSERT_NO_FATAL_FAILURE(receiveSnapshot(returned));
     EXPECT_EQ(returned.actors.size(), 5u);
-    EXPECT_NE(clientWorld.getEntity(101), entt::entity(entt::null));
-    EXPECT_NE(clientWorld.getEntity(102), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(101), entt::entity(entt::null));
+    EXPECT_NE(clientActorManager.getEntity(102), entt::entity(entt::null));
 
-    config.entityViewRadius = 20.0f;
+    config.actorViewRadius = 20.0f;
     ASSERT_NO_FATAL_FAILURE(receiveSnapshot(returned));
     EXPECT_EQ(returned.actors.size(), 1u);
-    EXPECT_EQ(clientWorld.getEntity(104), entt::entity(entt::null));
-    EXPECT_TRUE(clientWorld.registry().valid(local));
+    EXPECT_EQ(clientActorManager.getEntity(104), entt::entity(entt::null));
+    EXPECT_TRUE(clientActorManager.registry().valid(local));
 }
 
 TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) {
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
-    auto system = std::make_unique<ActorWorldProbe>();
+    auto system = std::make_unique<ActorManagerProbe>();
     auto* serverProbe = system.get();
     server.registerSystem(std::move(system));
     ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
@@ -560,14 +560,14 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
     wire->receive(1, serializeClientReady());
     server.update(0.0f);
-    auto& localRegistry = clientProbe_->world->registry();
-    const auto local = clientProbe_->world->getEntity(hello.actorId);
-    auto& serverRegistry = serverProbe->world->registry();
-    const auto remote = serverProbe->world->getEntity(hello.actorId);
+    auto& localRegistry = clientProbe_->actorManager->registry();
+    const auto local = clientProbe_->actorManager->getEntity(hello.actorId);
+    auto& serverRegistry = serverProbe->actorManager->registry();
+    const auto remote = serverProbe->actorManager->getEntity(hello.actorId);
     auto& controller = localRegistry.get<ControllerInputComponent>(local);
 
     server.update(1.0f / AppConfig::instance().ticksPerSecond);
-    NetEntitySnapshot delayedSnapshot;
+    NetActorSnapshot delayedSnapshot;
     ASSERT_TRUE(latestActorSnapshot(*wire, 1, delayedSnapshot));
     controller.playerMode = PlayerMode::Spectator;
     clientWire_->sent.clear();
@@ -606,7 +606,7 @@ TEST_F(GameClientNetworkTest, PlayerModeTargetRetriesAndWaitsForServerSnapshot) 
     const auto localPosition = hello.position + glm::vec3(0.25f, 0, 0);
     localRegistry.get<TransformComponent>(local).position = localPosition;
     server.update(1.0f / AppConfig::instance().ticksPerSecond);
-    NetEntitySnapshot snapshot;
+    NetActorSnapshot snapshot;
     ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
     receiveSnapshot(snapshot);
     EXPECT_EQ(localRegistry.get<PlayerComponent>(local).mode, PlayerMode::Spectator);
@@ -653,8 +653,8 @@ TEST_F(GameClientNetworkTest, InterpolationDoesNotRestoreAnOlderPlayerMode) {
     hello.coreChunks = {{0, 0, 0}};
     ASSERT_NO_FATAL_FAILURE(beginSession(hello));
     ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
-    NetEntitySnapshot snapshot{{{2, "remote"}}};
-    snapshot.actors[0].entityType = EntityType::Player;
+    NetActorSnapshot snapshot{{{2, "remote"}}};
+    snapshot.actors[0].actorType = ActorType::Player;
     receiveSnapshot(snapshot);
     client_->update(0.04f);
     receiveSnapshot(snapshot);
@@ -662,8 +662,8 @@ TEST_F(GameClientNetworkTest, InterpolationDoesNotRestoreAnOlderPlayerMode) {
     snapshot.actors[0].playerMode = PlayerMode::Spectator;
     receiveSnapshot(snapshot);
     client_->update(0.04f);
-    auto& registry = clientProbe_->world->registry();
-    const auto remote = clientProbe_->world->getEntity(2);
+    auto& registry = clientProbe_->actorManager->registry();
+    const auto remote = clientProbe_->actorManager->getEntity(2);
     EXPECT_EQ(registry.get<PlayerComponent>(remote).mode, PlayerMode::Spectator);
     EXPECT_TRUE(registry.all_of<PhysicsComponent>(remote));
     EXPECT_FALSE(registry.all_of<BoxColliderComponent>(remote));
@@ -731,21 +731,21 @@ TEST_F(GameClientNetworkTest, AppliesOrderedBlockAuthorityAndIgnoresUnloadedChun
     hello.coreChunks = {{0, 0, 0}};
     ASSERT_NO_FATAL_FAILURE(beginSession(hello));
     ASSERT_NO_FATAL_FAILURE(loadCoreChunks(hello));
-    auto& world = *clientProbe_->terrain;
-    ASSERT_TRUE(world.setBlock({4, 2, 2}, BlockData{BlockType::Dirt}));
+    auto& chunkMap = *clientProbe_->chunkMap;
+    ASSERT_TRUE(chunkMap.setBlock({4, 2, 2}, BlockData{BlockType::Dirt}));
     clientWire_->receive(serializeBlockUpdate({{4, 2, 2}, {BlockType::Stone}}));
     clientWire_->receive(serializeBlockUpdate({{4, 2, 2}, {BlockType::Wood}}));
     client_->update(0.0f);
-    EXPECT_EQ(world.getBlock({4, 2, 2}), BlockData{BlockType::Wood});
-    ASSERT_TRUE(world.setBlock({3, 2, 2}, BlockData{BlockType::Stone}));
+    EXPECT_EQ(chunkMap.getBlock({4, 2, 2}), BlockData{BlockType::Wood});
+    ASSERT_TRUE(chunkMap.setBlock({3, 2, 2}, BlockData{BlockType::Stone}));
     clientWire_->receive(serializeBlockUpdate({{3, 2, 2}, {}}));
     client_->update(0.0f);
-    EXPECT_EQ(world.getBlock({3, 2, 2}), BlockData{});
+    EXPECT_EQ(chunkMap.getBlock({3, 2, 2}), BlockData{});
     const std::vector<NetChunkUnload> unloads{{{0, 0, 0}}};
     clientWire_->receive(serializeChunkUnloadBatch(unloads, builder_));
     clientWire_->receive(serializeBlockUpdate({{3, 2, 2}, {BlockType::Stone}}));
     client_->update(0.0f);
-    EXPECT_EQ(world.findChunk({0, 0, 0}), nullptr);
+    EXPECT_EQ(chunkMap.findChunk({0, 0, 0}), nullptr);
 }
 
 TEST_F(GameClientNetworkTest, LoadingUsesWorldTimeAsServerKeepAliveAndSendsClientHeartbeats) {

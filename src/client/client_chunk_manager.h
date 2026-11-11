@@ -17,7 +17,7 @@
 #include "render/chunk_mesh_pool.h"
 #include "render/chunk_render_data.h"
 
-class VoxelWorld;
+class ChunkMap;
 
 class ClientChunkManager {
 public:
@@ -38,7 +38,7 @@ public:
         Exhausted,
     };
 
-    explicit ClientChunkManager(VoxelWorld& world, bool meshingEnabled = true);
+    explicit ClientChunkManager(ChunkMap& chunkMap, bool meshingEnabled = true);
 
     void setCoreChunks(std::vector<glm::ivec3> coreChunks);
     void clearCoreChunks();
@@ -93,7 +93,7 @@ private:
     void markDirty(glm::ivec3 chunkPos, Entry& entry, MeshPriority priority);
     void removeFromMeshQueue(Entry& entry);
 
-    VoxelWorld& world_;
+    ChunkMap& chunkMap_;
     bool meshingEnabled_ = true;
     std::unordered_set<glm::ivec3> coreChunks_;
     std::unordered_map<glm::ivec3, Entry> entries_;

@@ -7,7 +7,7 @@
 
 #include "chunk/chunk_layout.h"
 
-class VoxelWorld;
+class ChunkMap;
 
 inline constexpr size_t kMaxChunkMeshVertices = ChunkLayout::kBlockCount / 2 * 6 * 4;
 static_assert(kMaxChunkMeshVertices <= 65536, "Chunk meshes are indexed with uint16 relative to the draw's base vertex");
@@ -48,4 +48,4 @@ struct ChunkMesh {
     std::vector<ChunkVertex> vertices;
     ChunkFaceConnectivity connectivity = kOpenChunkFaceConnectivity;
 };
-void buildChunkMesh(const VoxelWorld& voxelWorld, glm::ivec3 chunkPos, ChunkMesh& out);
+void buildChunkMesh(const ChunkMap& chunkMap, glm::ivec3 chunkPos, ChunkMesh& out);

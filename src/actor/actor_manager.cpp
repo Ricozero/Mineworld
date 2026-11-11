@@ -1,4 +1,4 @@
-#include "actor/actor_world.h"
+#include "actor/actor_manager.h"
 
 #include "common/color_space.h"
 #include "common/text.h"
@@ -32,7 +32,7 @@ void applyPlayerMode(entt::registry& registry, entt::entity entity, PlayerMode m
 
 }  // namespace
 
-entt::entity ActorWorld::createActor(ActorId id, glm::vec3 position) {
+entt::entity ActorManager::createActor(ActorId id, glm::vec3 position) {
     if (id == 0 || idToEntity_.contains(id)) {
         return entt::null;
     }
@@ -43,7 +43,7 @@ entt::entity ActorWorld::createActor(ActorId id, glm::vec3 position) {
     return entity;
 }
 
-entt::entity ActorWorld::createPlayer(ActorId id, std::string_view name, std::optional<uint32_t> sessionId, glm::vec3 position, PlayerMode mode) {
+entt::entity ActorManager::createPlayer(ActorId id, std::string_view name, std::optional<uint32_t> sessionId, glm::vec3 position, PlayerMode mode) {
     if (!isValidName(name)) return entt::null;
     const auto entity = createActor(id, position);
     if (entity == entt::null) {
@@ -60,7 +60,7 @@ entt::entity ActorWorld::createPlayer(ActorId id, std::string_view name, std::op
     return entity;
 }
 
-entt::entity ActorWorld::createRobot(ActorId id, std::string_view name, glm::vec3 position) {
+entt::entity ActorManager::createRobot(ActorId id, std::string_view name, glm::vec3 position) {
     if (!isValidName(name)) return entt::null;
     const auto entity = createActor(id, position);
     if (entity == entt::null) {
@@ -76,7 +76,7 @@ entt::entity ActorWorld::createRobot(ActorId id, std::string_view name, glm::vec
     return entity;
 }
 
-bool ActorWorld::destroyActor(ActorId id) {
+bool ActorManager::destroyActor(ActorId id) {
     const auto entity = getEntity(id);
     if (entity == entt::null) {
         return false;
@@ -85,7 +85,7 @@ bool ActorWorld::destroyActor(ActorId id) {
     return true;
 }
 
-void ActorWorld::destroyEntity(entt::entity entity) {
+void ActorManager::destroyEntity(entt::entity entity) {
     if (registry_.valid(entity)) {
         if (const auto* actor = registry_.try_get<ActorComponent>(entity)) {
             idToEntity_.erase(actor->id);
@@ -94,12 +94,12 @@ void ActorWorld::destroyEntity(entt::entity entity) {
     }
 }
 
-entt::entity ActorWorld::getEntity(ActorId id) const {
+entt::entity ActorManager::getEntity(ActorId id) const {
     const auto it = idToEntity_.find(id);
     return it != idToEntity_.end() ? it->second : entt::null;
 }
 
-std::vector<ActorId> ActorWorld::findActorsByName(std::string_view name) const {
+std::vector<ActorId> ActorManager::findActorsByName(std::string_view name) const {
     std::vector<ActorId> ids;
     if (name.empty()) {
         return ids;
@@ -113,7 +113,7 @@ std::vector<ActorId> ActorWorld::findActorsByName(std::string_view name) const {
     return ids;
 }
 
-bool ActorWorld::setName(entt::entity entity, std::string_view name) {
+bool ActorManager::setName(entt::entity entity, std::string_view name) {
     if (!registry_.valid(entity) || !isValidName(name)) return false;
     if (name.empty()) {
         registry_.remove<NameComponent>(entity);
@@ -123,7 +123,7 @@ bool ActorWorld::setName(entt::entity entity, std::string_view name) {
     return true;
 }
 
-void ActorWorld::setPlayerMode(entt::entity entity, PlayerMode mode) {
+void ActorManager::setPlayerMode(entt::entity entity, PlayerMode mode) {
     auto* player = registry_.try_get<PlayerComponent>(entity);
     if (!player || player->mode == mode) {
         return;

@@ -9,7 +9,7 @@ class RenderContext;
 class InputSystem : public System {
 public:
     InputSystem(RenderContext* renderContext, uint32_t localSessionId);
-    void update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float deltaTime) override;
+    void update(ChunkMap& chunkMap, ActorManager& actorManager, float deltaTime) override;
 
 private:
     RenderContext* renderContext_ = nullptr;

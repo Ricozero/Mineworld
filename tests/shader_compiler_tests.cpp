@@ -16,7 +16,7 @@
 namespace {
 
 namespace fs = std::filesystem;
-constexpr std::array<const char*, 8> kSources = {"vs_color.sc", "fs_color.sc", "vs_entity.sc", "fs_entity.sc", "vs_chunk.sc", "fs_chunk.sc", "vs_imgui.sc", "fs_imgui.sc"};
+constexpr std::array<const char*, 8> kSources = {"vs_color.sc", "fs_color.sc", "vs_actor.sc", "fs_actor.sc", "vs_chunk.sc", "fs_chunk.sc", "vs_imgui.sc", "fs_imgui.sc"};
 
 std::string contents(const fs::path& path) {
     std::ifstream file(path, std::ios::binary);
@@ -121,7 +121,7 @@ TEST_F(ShaderCompilerTest, ResourceLoaderOwnsProgramsReusesHandlesAndCleansUpBef
     EXPECT_FALSE(resources.load<ShaderProgramRes>("mismatched", {"vs_color.sc.bin", "fs_imgui.sc.bin"}));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("mismatched", description));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("missing", description));
-    ASSERT_TRUE(resources.load<ShaderProgramRes>("entity", {"vs_entity.sc.bin", "fs_entity.sc.bin"}));
+    ASSERT_TRUE(resources.load<ShaderProgramRes>("actor", {"vs_actor.sc.bin", "fs_actor.sc.bin"}));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"}));
     ASSERT_TRUE(resources.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"}));
     bgfx::frame();
@@ -179,15 +179,15 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     } uniforms{fadeUniform, textureUniform, blockUniform, lightingUniforms};
     ASSERT_TRUE(registerShaderLoader(resources, binaryDir));
     const auto color = resources.load<ShaderProgramRes>("color", {"vs_color.sc.bin", "fs_color.sc.bin"});
-    const auto entity = resources.load<ShaderProgramRes>("entity", {"vs_entity.sc.bin", "fs_entity.sc.bin"});
+    const auto actor = resources.load<ShaderProgramRes>("actor", {"vs_actor.sc.bin", "fs_actor.sc.bin"});
     const auto chunk = resources.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
     const auto imgui = resources.load<ShaderProgramRes>("imgui", {"vs_imgui.sc.bin", "fs_imgui.sc.bin"});
     ASSERT_NE(resources.get(color), nullptr);
-    ASSERT_NE(resources.get(entity), nullptr);
+    ASSERT_NE(resources.get(actor), nullptr);
     ASSERT_NE(resources.get(chunk), nullptr);
     ASSERT_NE(resources.get(imgui), nullptr);
     const auto* oldColor = resources.get(color);
-    const auto* oldEntity = resources.get(entity);
+    const auto* oldActor = resources.get(actor);
     const auto* oldChunk = resources.get(chunk);
     const auto* oldImgui = resources.get(imgui);
     const auto oldProgram = oldColor->program;
@@ -202,7 +202,7 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     fs::copy_file(binaryDir / "fs_imgui.sc.bin", binaryDir / "fs_chunk.sc.bin", fs::copy_options::overwrite_existing);
     EXPECT_FALSE(resources.reloadAll());
     EXPECT_EQ(resources.get(color), oldColor);
-    EXPECT_EQ(resources.get(entity), oldEntity);
+    EXPECT_EQ(resources.get(actor), oldActor);
     EXPECT_EQ(resources.get(chunk), oldChunk);
     EXPECT_EQ(resources.get(imgui), oldImgui);
     bgfx::frame();
@@ -236,13 +236,13 @@ TEST_F(ShaderCompilerTest, ReloadReplacesProgramsPreservesUniformsAndKeepsOldPro
     }
 
     const auto* currentColor = resources.get(color);
-    const auto* currentEntity = resources.get(entity);
+    const auto* currentActor = resources.get(actor);
     const auto* currentChunk = resources.get(chunk);
     const auto* currentImgui = resources.get(imgui);
     std::ofstream(root_ / "shaders/fs_chunk.sc", std::ios::app) << "\n#error deliberate reload compile failure\n";
     EXPECT_FALSE(prepareShaderBinaries(exeDir_, bgfx::RendererType::OpenGL, binaryDir));
     EXPECT_EQ(resources.get(color), currentColor);
-    EXPECT_EQ(resources.get(entity), currentEntity);
+    EXPECT_EQ(resources.get(actor), currentActor);
     EXPECT_EQ(resources.get(chunk), currentChunk);
     EXPECT_EQ(resources.get(imgui), currentImgui);
     resources.unregisterLoader<ShaderProgramRes>();

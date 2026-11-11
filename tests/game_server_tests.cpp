@@ -47,7 +47,7 @@ TEST_F(GameServerNetworkTest, RejectsConnectionsUntilEntireSpawnColumnIsLoaded) 
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
-    auto system = std::make_unique<ActorWorldProbe>();
+    auto system = std::make_unique<ActorManagerProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
     EXPECT_FALSE(server.isSpawnReady());
@@ -55,12 +55,12 @@ TEST_F(GameServerNetworkTest, RejectsConnectionsUntilEntireSpawnColumnIsLoaded) 
     server.update(0.0f);
     EXPECT_FALSE(wire->hasSession(1));
     EXPECT_TRUE(wire->sent.empty());
-    ASSERT_NE(probe->world, nullptr);
-    EXPECT_TRUE(probe->world->registry().view<PlayerComponent>().empty());
+    ASSERT_NE(probe->actorManager, nullptr);
+    EXPECT_TRUE(probe->actorManager->registry().view<PlayerComponent>().empty());
     ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
-    for (int y = -16; y < 16; ++y) ASSERT_NE(probe->terrain->findChunk({0, y, 0}), nullptr);
-    EXPECT_EQ(probe->terrain->findChunk({0, -17, 0}), nullptr);
-    EXPECT_EQ(probe->terrain->findChunk({0, 16, 0}), nullptr);
+    for (int y = -16; y < 16; ++y) ASSERT_NE(probe->chunkMap->findChunk({0, y, 0}), nullptr);
+    EXPECT_EQ(probe->chunkMap->findChunk({0, -17, 0}), nullptr);
+    EXPECT_EQ(probe->chunkMap->findChunk({0, 16, 0}), nullptr);
     EXPECT_TRUE(wire->sent.empty());
 
     wire->connect(2);
@@ -70,16 +70,16 @@ TEST_F(GameServerNetworkTest, RejectsConnectionsUntilEntireSpawnColumnIsLoaded) 
     NetServerHello hello;
     ASSERT_TRUE(deserializeServerHello(wire->sent.front().payload, hello));
     const auto below = ChunkLayout::worldToBlock(hello.position) - glm::ivec3(0, 1, 0);
-    EXPECT_NE(probe->terrain->getBlock(below).type, BlockType::Air);
+    EXPECT_NE(probe->chunkMap->getBlock(below).type, BlockType::Air);
     for (int y = below.y + 1; y < ChunkLayout::kWorldMax.y; ++y) {
-        EXPECT_EQ(probe->terrain->getBlock({below.x, y, below.z}).type, BlockType::Air);
+        EXPECT_EQ(probe->chunkMap->getBlock({below.x, y, below.z}).type, BlockType::Air);
     }
     const auto position = hello.position;
     wire->sent.clear();
     wire->receive(2, serializeClientHello());
     server.update(0.0f);
     EXPECT_TRUE(std::none_of(wire->sent.begin(), wire->sent.end(), [](const NetEvent& event) { return getPacketType(event.payload) == Payload::ServerHello; }));
-    EXPECT_EQ(probe->world->registry().get<TransformComponent>(probe->world->getEntity(hello.actorId)).position, position);
+    EXPECT_EQ(probe->actorManager->registry().get<TransformComponent>(probe->actorManager->getEntity(hello.actorId)).position, position);
 }
 
 class SpawnHeightTest : public GameTest, public testing::WithParamInterface<int> {};
@@ -88,7 +88,7 @@ TEST_P(SpawnHeightTest, UsesHighestBlockTopAndColumnCenterOrZeroForEmptyColumn) 
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
-    auto system = std::make_unique<ActorWorldProbe>();
+    auto system = std::make_unique<ActorManagerProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
     ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
@@ -103,7 +103,7 @@ TEST_P(SpawnHeightTest, UsesHighestBlockTopAndColumnCenterOrZeroForEmptyColumn) 
                 }
             }
         }
-        ASSERT_TRUE(probe->terrain->loadChunk({0, chunkY, 0}, std::move(data)));
+        ASSERT_TRUE(probe->chunkMap->loadChunk({0, chunkY, 0}, std::move(data)));
     }
     wire->connect(1);
     server.update(0.0f);
@@ -116,7 +116,7 @@ TEST_P(SpawnHeightTest, UsesHighestBlockTopAndColumnCenterOrZeroForEmptyColumn) 
         EXPECT_LE(hello.position[axis], 15.5f);
         EXPECT_EQ(hello.position[axis] - std::floor(hello.position[axis]), 0.5f);
     }
-    const auto& transform = probe->world->registry().get<TransformComponent>(probe->world->getEntity(hello.actorId));
+    const auto& transform = probe->actorManager->registry().get<TransformComponent>(probe->actorManager->getEntity(hello.actorId));
     EXPECT_EQ(transform.position, hello.position);
     EXPECT_EQ(transform.rotation.x, hello.pitch);
     EXPECT_EQ(transform.rotation.y, hello.yaw);
@@ -237,7 +237,7 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
-    auto system = std::make_unique<ActorWorldProbe>();
+    auto system = std::make_unique<ActorManagerProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
     ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
@@ -251,7 +251,7 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     }
     ASSERT_NE(firstHello.actorId, 0u);
     ASSERT_NE(firstHello.actorId, secondHello.actorId);
-    NetEntitySnapshot snapshot;
+    NetActorSnapshot snapshot;
     ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
     ASSERT_EQ(snapshot.actors.size(), 2u);
     ASSERT_TRUE(latestActorSnapshot(*wire, 2, snapshot));
@@ -268,7 +268,7 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     ASSERT_EQ(snapshot.actors.size(), 5u);
     std::vector<ActorId> namedRobots;
     for (const auto& actor : snapshot.actors) {
-        if (actor.entityType != EntityType::Robot) continue;
+        if (actor.actorType != ActorType::Robot) continue;
         else namedRobots.push_back(actor.id);
     }
     ASSERT_EQ(namedRobots.size(), 3u);
@@ -289,9 +289,9 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
     EXPECT_EQ(snapshot.actors.size(), 4u);
     ASSERT_TRUE(commandSucceeded({5, CommandOperation::DestroyRobot, {std::string("same")}}));
-    ASSERT_NE(probe->world, nullptr);
-    probe->world->setName(probe->world->getEntity(firstHello.actorId), "same player");
-    probe->world->setName(probe->world->getEntity(secondHello.actorId), "same player");
+    ASSERT_NE(probe->actorManager, nullptr);
+    probe->actorManager->setName(probe->actorManager->getEntity(firstHello.actorId), "same player");
+    probe->actorManager->setName(probe->actorManager->getEntity(secondHello.actorId), "same player");
     NetClientInput input;
     input.position = {160.0f, 128.0f, 0.0f};
     input.playerMode = PlayerMode::Spectator;
@@ -305,8 +305,8 @@ TEST_F(GameServerNetworkTest, ActorIdsOptionalNamesCommandsAndSessionCleanup) {
     EXPECT_EQ(snapshot.actors[0].name, "same player");
     wire->receive(1, serializeClientDisconnect());
     server.update(0.0f);
-    EXPECT_EQ(probe->world->getEntity(firstHello.actorId), entt::entity(entt::null));
-    EXPECT_NE(probe->world->getEntity(secondHello.actorId), entt::entity(entt::null));
+    EXPECT_EQ(probe->actorManager->getEntity(firstHello.actorId), entt::entity(entt::null));
+    EXPECT_NE(probe->actorManager->getEntity(secondHello.actorId), entt::entity(entt::null));
     wire->connect(3);
     wire->sent.clear();
     server.update(0.1f);
@@ -321,7 +321,7 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     auto transport = std::make_unique<FakeServer>();
     auto* wire = transport.get();
     GameServer server(std::move(transport));
-    auto system = std::make_unique<ActorWorldProbe>();
+    auto system = std::make_unique<ActorManagerProbe>();
     auto* probe = system.get();
     server.registerSystem(std::move(system));
     ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(server));
@@ -330,45 +330,45 @@ TEST_F(GameServerNetworkTest, RobotChunkDemandAndTerrainUnloadPreserveActors) {
     EXPECT_FALSE(server.addPermanentChunk(permanentPos));
     wire->connect(1);
     for (int i = 0; i < 10; ++i) server.update(0.0f);
-    ASSERT_NE(probe->world, nullptr);
+    ASSERT_NE(probe->actorManager, nullptr);
     constexpr ActorId kActorId = 10000;
-    const auto entity = probe->world->createRobot(kActorId, "retained", {64.0f, 128.0f, 0.0f});
+    const auto entity = probe->actorManager->createRobot(kActorId, "retained", {64.0f, 128.0f, 0.0f});
     wire->receive(1, serializeClientReady());
     NetClientInput input;
     input.position = {512.0f, 128.0f, 0.0f};
     input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
     server.update(0.0f);
-    ASSERT_NE(probe->world->getEntity(kActorId), entt::entity(entt::null));
-    probe->world->registry().remove<RobotComponent>(entity);
+    ASSERT_NE(probe->actorManager->getEntity(kActorId), entt::entity(entt::null));
+    probe->actorManager->registry().remove<RobotComponent>(entity);
     server.update(0.0f);
-    probe->world->registry().emplace<RobotComponent>(entity);
+    probe->actorManager->registry().emplace<RobotComponent>(entity);
     server.update(0.0f);
     std::this_thread::sleep_for(std::chrono::milliseconds(3100));
     server.update(0.0f);
-    ASSERT_NE(probe->terrain->findChunk({4, 8, 0}), nullptr);
-    ASSERT_NE(probe->terrain->findChunk(permanentPos), nullptr);
+    ASSERT_NE(probe->chunkMap->findChunk({4, 8, 0}), nullptr);
+    ASSERT_NE(probe->chunkMap->findChunk(permanentPos), nullptr);
     EXPECT_TRUE(server.removePermanentChunk(permanentPos));
     EXPECT_FALSE(server.removePermanentChunk(permanentPos));
-    ASSERT_NE(probe->world->getEntity(kActorId), entt::entity(entt::null));
-    probe->world->registry().remove<RobotComponent>(entity);
+    ASSERT_NE(probe->actorManager->getEntity(kActorId), entt::entity(entt::null));
+    probe->actorManager->registry().remove<RobotComponent>(entity);
     server.update(0.0f);
     std::this_thread::sleep_for(std::chrono::milliseconds(3100));
     server.update(0.0f);
-    EXPECT_EQ(probe->terrain->findChunk({4, 8, 0}), nullptr);
-    EXPECT_EQ(probe->terrain->findChunk(permanentPos), nullptr);
+    EXPECT_EQ(probe->chunkMap->findChunk({4, 8, 0}), nullptr);
+    EXPECT_EQ(probe->chunkMap->findChunk(permanentPos), nullptr);
     EXPECT_TRUE(server.isSpawnReady());
-    for (int y = -16; y < 16; ++y) EXPECT_NE(probe->terrain->findChunk({0, y, 0}), nullptr);
-    EXPECT_EQ(probe->world->getEntity(kActorId), entity);
+    for (int y = -16; y < 16; ++y) EXPECT_NE(probe->chunkMap->findChunk({0, y, 0}), nullptr);
+    EXPECT_EQ(probe->actorManager->getEntity(kActorId), entity);
     input.position = {64.0f, 128.0f, 0.0f};
     wire->receive(1, serializeClientInput(input));
     for (int i = 0; i < 10; ++i) server.update(0.0f);
-    const auto retained = probe->world->getEntity(kActorId);
+    const auto retained = probe->actorManager->getEntity(kActorId);
     ASSERT_EQ(retained, entity);
-    EXPECT_NE(probe->terrain->findChunk({4, 8, 0}), nullptr);
-    EXPECT_FALSE(probe->world->registry().all_of<RobotComponent>(retained));
-    EXPECT_EQ(probe->world->registry().get<NameComponent>(retained).name, "retained");
-    EXPECT_EQ(probe->world->registry().get<TransformComponent>(retained).position, glm::vec3(64.0f, 128.0f, 0.0f));
+    EXPECT_NE(probe->chunkMap->findChunk({4, 8, 0}), nullptr);
+    EXPECT_FALSE(probe->actorManager->registry().all_of<RobotComponent>(retained));
+    EXPECT_EQ(probe->actorManager->registry().get<NameComponent>(retained).name, "retained");
+    EXPECT_EQ(probe->actorManager->registry().get<TransformComponent>(retained).position, glm::vec3(64.0f, 128.0f, 0.0f));
 }
 
 TEST_F(GameServerNetworkTest, ConsoleCommandsWorkWithoutAPlayer) {
@@ -465,7 +465,7 @@ protected:
         auto transport = std::make_unique<FakeServer>();
         wire = transport.get();
         server = std::make_unique<GameServer>(std::move(transport));
-        auto system = std::make_unique<ActorWorldProbe>();
+        auto system = std::make_unique<ActorManagerProbe>();
         probe = system.get();
         server->registerSystem(std::move(system));
         ASSERT_NO_FATAL_FAILURE(loadSpawnChunks(*server));
@@ -476,8 +476,8 @@ protected:
         pose(2, {2.5f, 129.0f, 6.5f});
         pose(3, {512.5f, 129.0f, 2.5f});
         for (int i = 0; i < 10; ++i) server->update(0.0f);
-        ASSERT_TRUE(probe->terrain->loadChunk({0, 8, 0}, ChunkData{}));
-        ASSERT_TRUE(probe->terrain->setBlock({5, 130, 2}, BlockData{BlockType::Dirt}));
+        ASSERT_TRUE(probe->chunkMap->loadChunk({0, 8, 0}, ChunkData{}));
+        ASSERT_TRUE(probe->chunkMap->setBlock({5, 130, 2}, BlockData{BlockType::Dirt}));
         wire->sent.clear();
     }
 
@@ -505,21 +505,21 @@ protected:
 
     std::unique_ptr<GameServer> server;
     FakeServer* wire = nullptr;
-    ActorWorldProbe* probe = nullptr;
+    ActorManagerProbe* probe = nullptr;
 };
 
 TEST_F(BlockEditServerTest, SuccessEchoesAuthorityToSenderAndOnlySubscribedPeers) {
     edit({5, 130, 2}, BlockEditAction::Break);
-    EXPECT_EQ(probe->terrain->getBlock({5, 130, 2}), BlockData{});
+    EXPECT_EQ(probe->chunkMap->getBlock({5, 130, 2}), BlockData{});
     ASSERT_EQ(updates(1).size(), 1u);
     ASSERT_EQ(updates(2).size(), 1u);
     EXPECT_EQ(updates(1)[0].block, BlockData{});
     EXPECT_EQ(updates(2)[0].blockPos, glm::ivec3(5, 130, 2));
     EXPECT_TRUE(updates(3).empty());
-    ASSERT_TRUE(probe->terrain->setBlock({5, 130, 2}, BlockData{BlockType::Dirt}));
+    ASSERT_TRUE(probe->chunkMap->setBlock({5, 130, 2}, BlockData{BlockType::Dirt}));
     wire->sent.clear();
     edit({4, 130, 2}, BlockEditAction::Place, BlockData{BlockType::Stone});
-    EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{BlockType::Stone});
+    EXPECT_EQ(probe->chunkMap->getBlock({4, 130, 2}), BlockData{BlockType::Stone});
     ASSERT_EQ(updates(1).size(), 1u);
     EXPECT_EQ(updates(1)[0].block, BlockData{BlockType::Stone});
     EXPECT_EQ(updates(2).size(), 1u);
@@ -529,9 +529,9 @@ TEST_F(BlockEditServerTest, SuccessEchoesAuthorityToSenderAndOnlySubscribedPeers
 TEST_F(BlockEditServerTest, CreativeModeKeepsVelocityAndCanPlaceAndBreak) {
     pose(1, {2.5f, 129.0f, 2.5f}, 0, PlayerMode::Creative);
     edit({4, 130, 2}, BlockEditAction::Place, BlockData{BlockType::Stone});
-    EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{BlockType::Stone});
+    EXPECT_EQ(probe->chunkMap->getBlock({4, 130, 2}), BlockData{BlockType::Stone});
     edit({4, 130, 2}, BlockEditAction::Break);
-    EXPECT_EQ(probe->terrain->getBlock({4, 130, 2}), BlockData{});
+    EXPECT_EQ(probe->chunkMap->getBlock({4, 130, 2}), BlockData{});
 
     NetClientInput input;
     input.position = {2.5f, 129.0f, 2.5f};
@@ -539,7 +539,7 @@ TEST_F(BlockEditServerTest, CreativeModeKeepsVelocityAndCanPlaceAndBreak) {
     input.playerMode = PlayerMode::Spectator;
     wire->receive(1, serializeClientInput(input));
     server->update(1.0f / AppConfig::instance().ticksPerSecond);
-    NetEntitySnapshot snapshot;
+    NetActorSnapshot snapshot;
     ASSERT_TRUE(latestActorSnapshot(*wire, 1, snapshot));
     bool found = false;
     for (const auto& actor : snapshot.actors) {
@@ -555,7 +555,7 @@ TEST_F(BlockEditServerTest, RejectedReachOcclusionCollisionModeAndUnknownOnlyCor
     const auto checkReject = [&](glm::ivec3 pos, BlockEditAction action, BlockData requested, BlockData authority) {
         wire->sent.clear();
         edit(pos, action, requested);
-        EXPECT_EQ(probe->terrain->getBlock(pos), authority);
+        EXPECT_EQ(probe->chunkMap->getBlock(pos), authority);
         const auto correction = updates(1);
         ASSERT_EQ(correction.size(), 1u);
         EXPECT_EQ(correction[0].blockPos, pos);
@@ -563,9 +563,9 @@ TEST_F(BlockEditServerTest, RejectedReachOcclusionCollisionModeAndUnknownOnlyCor
         EXPECT_TRUE(updates(2).empty());
         EXPECT_TRUE(updates(3).empty());
     };
-    ASSERT_TRUE(probe->terrain->setBlock({6, 130, 2}, BlockData{BlockType::Wood}));
+    ASSERT_TRUE(probe->chunkMap->setBlock({6, 130, 2}, BlockData{BlockType::Wood}));
     checkReject({6, 130, 2}, BlockEditAction::Break, {}, {BlockType::Wood});
-    ASSERT_TRUE(probe->terrain->setBlock({12, 130, 2}, BlockData{BlockType::Wood}));
+    ASSERT_TRUE(probe->chunkMap->setBlock({12, 130, 2}, BlockData{BlockType::Wood}));
     checkReject({12, 130, 2}, BlockEditAction::Break, {}, {BlockType::Wood});
     pose(2, {4.5f, 129.0f, 2.5f});
     server->update(0.0f);
@@ -581,16 +581,16 @@ TEST_F(BlockEditServerTest, RejectedReachOcclusionCollisionModeAndUnknownOnlyCor
     server->update(0.0f);
     checkReject({4, 130, 2}, BlockEditAction::Place, {}, {});
     checkReject({16000, 130, 2}, BlockEditAction::Break, {}, {});
-    EXPECT_EQ(probe->terrain->findChunk({1000, 8, 0}), nullptr);
+    EXPECT_EQ(probe->chunkMap->findChunk({1000, 8, 0}), nullptr);
 }
 
 TEST_F(BlockEditServerTest, ConsecutiveEditsRetryInOrderBeforeNewFullSnapshots) {
-    ASSERT_TRUE(probe->terrain->setBlock({6, 130, 2}, BlockData{BlockType::Wood}));
+    ASSERT_TRUE(probe->chunkMap->setBlock({6, 130, 2}, BlockData{BlockType::Wood}));
     wire->rejectedType = Payload::BlockUpdate;
     wire->receive(1, serializeBlockEdit({{5, 130, 2}, BlockEditAction::Break, {}}));
     wire->receive(1, serializeBlockEdit({{5, 130, 2}, BlockEditAction::Place, {BlockType::Stone}}));
     server->update(0.0f);
-    EXPECT_EQ(probe->terrain->getBlock({5, 130, 2}), BlockData{BlockType::Stone});
+    EXPECT_EQ(probe->chunkMap->getBlock({5, 130, 2}), BlockData{BlockType::Stone});
     EXPECT_TRUE(updates(1).empty());
     pose(1, {18.5f, 129.0f, 2.5f});
     server->update(0.0f);
@@ -653,7 +653,7 @@ TEST_F(BlockEditServerTest, LoadingSubscriberReceivesChangesAfterItsSnapshotWasS
         if (event.sessionId == 4) deserializeServerHello(event.payload, hello);
     }
     ASSERT_NE(hello.actorId, 0u);
-    probe->world->registry().get<TransformComponent>(probe->world->getEntity(hello.actorId)).position = {2.5f, 129.0f, 6.5f};
+    probe->actorManager->registry().get<TransformComponent>(probe->actorManager->getEntity(hello.actorId)).position = {2.5f, 129.0f, 6.5f};
     for (int i = 0; i < 10; ++i) server->update(0.0f);
     wire->sent.clear();
     edit({5, 130, 2}, BlockEditAction::Break);

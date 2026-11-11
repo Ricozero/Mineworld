@@ -1,13 +1,13 @@
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 
 #include <utility>
 
-const Chunk* VoxelWorld::findChunk(glm::ivec3 chunkPos) const {
+const Chunk* ChunkMap::findChunk(glm::ivec3 chunkPos) const {
     auto it = chunks_.find(chunkPos);
     return it == chunks_.end() ? nullptr : it->second.get();
 }
 
-bool VoxelWorld::loadChunk(glm::ivec3 chunkPos, ChunkData&& data) {
+bool ChunkMap::loadChunk(glm::ivec3 chunkPos, ChunkData&& data) {
     if (!ChunkLayout::isChunkInWorld(chunkPos)) return false;
     auto it = chunks_.find(chunkPos);
     if (it != chunks_.end()) {
@@ -21,7 +21,7 @@ bool VoxelWorld::loadChunk(glm::ivec3 chunkPos, ChunkData&& data) {
     return true;
 }
 
-bool VoxelWorld::unloadChunk(glm::ivec3 chunkPos) {
+bool ChunkMap::unloadChunk(glm::ivec3 chunkPos) {
     auto it = chunks_.find(chunkPos);
     if (it == chunks_.end()) {
         return false;
@@ -30,13 +30,13 @@ bool VoxelWorld::unloadChunk(glm::ivec3 chunkPos) {
     return true;
 }
 
-bool VoxelWorld::setBlock(glm::ivec3 worldPos, BlockData block) {
+bool ChunkMap::setBlock(glm::ivec3 worldPos, BlockData block) {
     if (!isValidBlock(block)) return false;
     auto it = chunks_.find(ChunkLayout::blockToChunk(worldPos));
     return it != chunks_.end() && it->second->setBlock(ChunkLayout::worldToLocal(worldPos), block);
 }
 
-BlockData VoxelWorld::getBlock(glm::ivec3 worldPos) const {
+BlockData ChunkMap::getBlock(glm::ivec3 worldPos) const {
     const Chunk* chunk = findChunk(ChunkLayout::blockToChunk(worldPos));
     if (chunk == nullptr) {
         return BlockData{};
@@ -44,7 +44,7 @@ BlockData VoxelWorld::getBlock(glm::ivec3 worldPos) const {
     return chunk->getBlock(ChunkLayout::worldToLocal(worldPos));
 }
 
-BlockQueryResult VoxelWorld::queryBlock(glm::ivec3 worldPos) const {
+BlockQueryResult ChunkMap::queryBlock(glm::ivec3 worldPos) const {
     const Chunk* chunk = findChunk(ChunkLayout::blockToChunk(worldPos));
     if (chunk == nullptr) {
         return BlockQueryResult::Unknown;

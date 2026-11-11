@@ -1,25 +1,25 @@
-#include "server/server_actor_manager.h"
+#include "server/server_actor_replication.h"
 
 #include <cmath>
 #include <stdexcept>
 
 #include "common/profiler.h"
 
-ServerActorManager::ServerActorManager(ActorWorld& world) : world_(world) {}
+ServerActorReplication::ServerActorReplication(ActorManager& actorManager) : actorManager_(actorManager) {}
 
-ActorId ServerActorManager::allocateId() {
+ActorId ServerActorReplication::allocateId() {
     while (nextId_ != 0) {
         const ActorId id = nextId_++;
-        if (world_.getEntity(id) == entt::null) {
+        if (actorManager_.getEntity(id) == entt::null) {
             return id;
         }
     }
     throw std::overflow_error("Actor ID space exhausted");
 }
 
-void ServerActorManager::collectSnapshot() {
+void ServerActorReplication::collectSnapshot() {
     MW_PROFILE_SCOPE("Server.CollectActorStates");
-    const auto& registry = world_.registry();
+    const auto& registry = actorManager_.registry();
     const auto view = registry.view<ActorComponent, TransformComponent>();
     size_t count = 0;
     for (const auto entity : view) {
@@ -41,11 +41,11 @@ void ServerActorManager::collectSnapshot() {
         state.velocity = physics ? physics->velocity : glm::vec3(0.0f);
         const auto* player = registry.try_get<PlayerComponent>(entity);
         const auto* robot = registry.try_get<RobotComponent>(entity);
-        state.entityType = EntityType::Actor;
+        state.actorType = ActorType::Actor;
         if (player) {
-            state.entityType = EntityType::Player;
+            state.actorType = ActorType::Player;
         } else if (robot) {
-            state.entityType = EntityType::Robot;
+            state.actorType = ActorType::Robot;
         }
         state.playerMode = player ? player->mode : PlayerMode::Survival;
     }
@@ -53,7 +53,7 @@ void ServerActorManager::collectSnapshot() {
     MW_PROFILE_GAUGE("Server.SnapshotActors", static_cast<double>(count));
 }
 
-void ServerActorManager::selectSnapshot(glm::vec3 center, float radius, std::vector<const NetActorState*>& selected) const {
+void ServerActorReplication::selectSnapshot(glm::vec3 center, float radius, std::vector<const NetActorState*>& selected) const {
     selected.clear();
     if (!std::isfinite(radius) || radius < 0.0f) {
         return;

@@ -120,7 +120,7 @@ GameServer::~GameServer() = default;
 
 bool GameServer::isSpawnReady() const {
     const auto chunks = chunkManager_.spawnChunks();
-    return std::all_of(chunks.begin(), chunks.end(), [&](glm::ivec3 pos) { return voxelWorld_.findChunk(pos) != nullptr; });
+    return std::all_of(chunks.begin(), chunks.end(), [&](glm::ivec3 pos) { return chunkMap_.findChunk(pos) != nullptr; });
 }
 
 bool GameServer::addPermanentChunk(glm::ivec3 chunkPos) {
@@ -140,7 +140,7 @@ glm::vec3 GameServer::chooseSpawnPosition() {
                        kSpawnChunkPosition.y * ChunkLayout::kSize + z + 0.5f);
     const auto chunks = chunkManager_.spawnChunks();
     for (auto it = chunks.rbegin(); it != chunks.rend(); ++it) {
-        const Chunk* chunk = voxelWorld_.findChunk(*it);
+        const Chunk* chunk = chunkMap_.findChunk(*it);
         if (chunk->isEmpty()) continue;
         for (int y = ChunkLayout::kSize - 1; y >= 0; --y) {
             if (chunk->getBlock({x, y, z}).type != BlockType::Air) {
@@ -163,11 +163,11 @@ void GameServer::update(float deltaTime) {
     pumpNetwork();
     processNetworkEvents();
     for (auto& system : systems_) {
-        system->update(voxelWorld_, actorWorld_, deltaTime);
+        system->update(chunkMap_, actorManager_, deltaTime);
     }
     updateChunks();
 
-    actorManager_.collectSnapshot();
+    actorReplication_.collectSnapshot();
     size_t pendingChunkUpdateCount = 0;
     std::vector<uint8_t> worldTimePacket;
     for (auto& [sessionId, session] : sessions_) {
@@ -180,7 +180,7 @@ void GameServer::update(float deltaTime) {
             sendPacket(sessionId, worldTimePacket);
             session.worldTimeSyncTimer = std::fmod(session.worldTimeSyncTimer, kWorldTimeSyncIntervalSeconds);
         }
-        sendEntitySnapshot(session, deltaTime);
+        sendActorSnapshot(session, deltaTime);
         sendBlockUpdates(session);
         sendChunkUpdates(session);
         pendingChunkUpdateCount += session.pendingChunkUpdates.size();
@@ -232,7 +232,7 @@ void GameServer::rebuildSessionChunkDemand(Session& session, glm::ivec3 currentC
     std::set_difference(nextVisibleChunks.begin(), nextVisibleChunks.end(), session.cachedVisibleChunks.begin(), session.cachedVisibleChunks.end(), std::back_inserter(diff), chunkLess);
     for (const glm::ivec3& chunkPos : diff) {
         chunkManager_.addRequester(chunkPos, ServerChunkManager::PriorityClass::Player);
-        if (const Chunk* chunk = voxelWorld_.findChunk(chunkPos)) {
+        if (const Chunk* chunk = chunkMap_.findChunk(chunkPos)) {
             queueChunkUpdate(session, *chunk, ChunkOperation::Upsert);
         }
     }
@@ -247,7 +247,7 @@ void GameServer::rebuildSessionChunkDemand(Session& session, glm::ivec3 currentC
     std::set_difference(session.cachedVisibleChunks.begin(), session.cachedVisibleChunks.end(), nextVisibleChunks.begin(), nextVisibleChunks.end(), std::back_inserter(diff), chunkLess);
     for (const glm::ivec3& chunkPos : diff) {
         chunkManager_.removeRequester(chunkPos, ServerChunkManager::PriorityClass::Player, now);
-        if (const Chunk* chunk = voxelWorld_.findChunk(chunkPos)) {
+        if (const Chunk* chunk = chunkMap_.findChunk(chunkPos)) {
             queueChunkUpdate(session, *chunk, ChunkOperation::Unload);
         }
     }
@@ -311,20 +311,20 @@ void GameServer::releaseRobotChunkDemand(glm::ivec3 lastChunkPos, ServerChunkMan
     });
 }
 
-void GameServer::sendEntitySnapshot(Session& session, float deltaTime) {
+void GameServer::sendActorSnapshot(Session& session, float deltaTime) {
     const float interval = 1.0f / static_cast<float>(AppConfig::instance().ticksPerSecond);
-    session.entitySnapshotTimer += deltaTime;
-    if (session.entitySnapshotTimer < interval) return;
+    session.actorSnapshotTimer += deltaTime;
+    if (session.actorSnapshotTimer < interval) return;
 
-    session.entitySnapshotTimer -= interval;
+    session.actorSnapshotTimer -= interval;
     std::vector<const NetActorState*> snapshotActors;
-    const auto* transform = actorWorld_.registry().try_get<TransformComponent>(session.actor);
+    const auto* transform = actorManager_.registry().try_get<TransformComponent>(session.actorEntity);
     if (transform) {
-        actorManager_.selectSnapshot(transform->position, AppConfig::instance().entityViewRadius, snapshotActors);
+        actorReplication_.selectSnapshot(transform->position, AppConfig::instance().actorViewRadius, snapshotActors);
     }
-    const auto payload = serializeEntitySnapshot(snapshotActors, session.entitySnapshotBuilder);
+    const auto payload = serializeActorSnapshot(snapshotActors, session.actorSnapshotBuilder);
     if (sendPacket(session.sessionId, payload)) {
-        MW_PROFILE_COUNTER("Server.EntitySnapshotsOut", 1);
+        MW_PROFILE_COUNTER("Server.ActorSnapshotsOut", 1);
     }
 }
 
@@ -337,7 +337,7 @@ void GameServer::sendChunkUpdates(Session& session) {
         const auto& [pos, operation] = *it;
         if (operation == ChunkOperation::Unload) {
             unloads.push_back(NetChunkUnload{pos});
-        } else if (!std::binary_search(session.cachedVisibleChunks.begin(), session.cachedVisibleChunks.end(), pos, chunkLess) || voxelWorld_.findChunk(pos) == nullptr) {
+        } else if (!std::binary_search(session.cachedVisibleChunks.begin(), session.cachedVisibleChunks.end(), pos, chunkLess) || chunkMap_.findChunk(pos) == nullptr) {
             it = session.pendingChunkUpdates.erase(it);
             continue;
         } else if (std::binary_search(session.coreChunks.begin(), session.coreChunks.end(), pos, chunkLess)) {
@@ -373,7 +373,7 @@ void GameServer::sendChunkUpdates(Session& session) {
             batch.reserve(countLimit);
             size_t estimatedBytes = kEstimatedBatchOverheadBytes;
             for (size_t i = cursor; i < positions.size() && batch.size() < countLimit; ++i) {
-                const Chunk* chunk = voxelWorld_.findChunk(positions[i]);
+                const Chunk* chunk = chunkMap_.findChunk(positions[i]);
                 assert(chunk != nullptr);
                 auto data = chunk->getEncodedData();
                 const size_t entryBytes = data->bytes.size() + kEstimatedEntryOverheadBytes;
@@ -437,7 +437,7 @@ void GameServer::updateChunks() {
     MW_PROFILE_SCOPE("Server.UpdateChunks");
 
     const ServerChunkManager::TimePoint now = ServerChunkManager::Clock::now();
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     std::vector<glm::ivec3> chunkFoci;
 
     auto playerView = registry.view<SessionComponent, TransformComponent>();
@@ -447,11 +447,11 @@ void GameServer::updateChunks() {
         if (sessionIt == sessions_.end() || !sessionIt->second.helloReceived) {
             continue;
         }
-        const glm::ivec3 entityChunk = ChunkLayout::worldToChunk(playerView.get<TransformComponent>(entity).position);
-        if (entityChunk != sessionIt->second.lastChunkPos) {
-            rebuildSessionChunkDemand(sessionIt->second, entityChunk, now);
+        const glm::ivec3 actorChunkPos = ChunkLayout::worldToChunk(playerView.get<TransformComponent>(entity).position);
+        if (actorChunkPos != sessionIt->second.lastChunkPos) {
+            rebuildSessionChunkDemand(sessionIt->second, actorChunkPos, now);
         }
-        chunkFoci.push_back(entityChunk);
+        chunkFoci.push_back(actorChunkPos);
     }
 
     for (auto it = robotChunks_.begin(); it != robotChunks_.end();) {
@@ -465,9 +465,9 @@ void GameServer::updateChunks() {
 
     auto robotView = registry.view<RobotComponent, TransformComponent>();
     for (auto entity : robotView) {
-        const glm::ivec3 entityChunk = ChunkLayout::worldToChunk(robotView.get<TransformComponent>(entity).position);
-        updateRobotChunkDemand(entity, entityChunk, now);
-        chunkFoci.push_back(entityChunk);
+        const glm::ivec3 actorChunkPos = ChunkLayout::worldToChunk(robotView.get<TransformComponent>(entity).position);
+        updateRobotChunkDemand(entity, actorChunkPos, now);
+        chunkFoci.push_back(actorChunkPos);
     }
 
     processQueuedChunks(chunkFoci);
@@ -517,15 +517,15 @@ void GameServer::processPendingUnloads(ServerChunkManager::TimePoint now) {
 }
 
 bool GameServer::commitChunkLoad(glm::ivec3 chunkPos, ChunkData&& data, uint64_t generationId) {
-    if (!ChunkLayout::isChunkInWorld(chunkPos) || voxelWorld_.findChunk(chunkPos) != nullptr ||
-        !voxelWorld_.loadChunk(chunkPos, std::move(data))) {
+    if (!ChunkLayout::isChunkInWorld(chunkPos) || chunkMap_.findChunk(chunkPos) != nullptr ||
+        !chunkMap_.loadChunk(chunkPos, std::move(data))) {
         return false;
     }
     if (!chunkManager_.commitLoaded(chunkPos, generationId)) {
-        voxelWorld_.unloadChunk(chunkPos);
+        chunkMap_.unloadChunk(chunkPos);
         return false;
     }
-    if (const Chunk* chunk = voxelWorld_.findChunk(chunkPos)) {
+    if (const Chunk* chunk = chunkMap_.findChunk(chunkPos)) {
         for (auto& [sessionId, session] : sessions_) {
             const auto& visibleChunks = session.cachedVisibleChunks;
             if (session.helloReceived && std::binary_search(visibleChunks.begin(), visibleChunks.end(), chunkPos, chunkLess)) {
@@ -540,10 +540,10 @@ bool GameServer::commitChunkUnload(glm::ivec3 chunkPos) {
     if (!chunkManager_.markUnloaded(chunkPos)) {
         return false;
     }
-    if (voxelWorld_.findChunk(chunkPos) == nullptr) {
+    if (chunkMap_.findChunk(chunkPos) == nullptr) {
         return true;
     }
-    return voxelWorld_.unloadChunk(chunkPos);
+    return chunkMap_.unloadChunk(chunkPos);
 }
 
 void GameServer::pumpNetwork() {
@@ -596,7 +596,7 @@ void GameServer::onSessionDisconnect(uint32_t sessionId) {
         return;
     }
 
-    actorWorld_.destroyEntity(sessionIt->second.actor);
+    actorManager_.destroyEntity(sessionIt->second.actorEntity);
     releaseSessionChunkDemand(sessionIt->second, ServerChunkManager::Clock::now());
 
     logging::info("Session {} disconnected", sessionId);
@@ -664,12 +664,12 @@ bool GameServer::onClientHello(uint32_t sessionId) {
     const float spawnYaw = kSpawnYaw;
     const float spawnPitch = kSpawnPitch;
 
-    const ActorId actorId = actorManager_.allocateId();
+    const ActorId actorId = actorReplication_.allocateId();
     std::string actorName = "Player" + std::to_string(actorId);
-    const entt::entity entity = actorWorld_.createPlayer(actorId, actorName, sessionId, spawnPos, PlayerMode::Survival);
-    session.actor = entity;
+    const entt::entity entity = actorManager_.createPlayer(actorId, actorName, sessionId, spawnPos, PlayerMode::Survival);
+    session.actorEntity = entity;
 
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     if (!registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) {
         logging::error("Failed to create player {} '{}' for session {}", actorId, actorName, sessionId);
         return false;
@@ -727,8 +727,8 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
         return;
     }
 
-    auto& registry = actorWorld_.registry();
-    const auto entity = sessionIt->second.actor;
+    auto& registry = actorManager_.registry();
+    const auto entity = sessionIt->second.actorEntity;
     if (!registry.valid(entity)) {
         return;
     }
@@ -736,7 +736,7 @@ void GameServer::onClientInput(uint32_t sessionId, const NetClientInput& input) 
     transform.position = input.position;
     transform.rotation.x = input.pitch;
     transform.rotation.y = input.yaw;
-    actorWorld_.setPlayerMode(entity, input.playerMode);
+    actorManager_.setPlayerMode(entity, input.playerMode);
     if (auto* physics = registry.try_get<PhysicsComponent>(entity)) {
         physics->velocity = input.velocity;
     }
@@ -746,11 +746,11 @@ void GameServer::onBlockEdit(uint32_t sessionId, const NetBlockEdit& edit) {
     auto it = sessions_.find(sessionId);
     if (it == sessions_.end() || !it->second.ready) return;
     Session& sender = it->second;
-    const auto target = blockEditTarget(voxelWorld_, actorWorld_.registry(), sender.actor, edit.action);
+    const auto target = blockEditTarget(chunkMap_, actorManager_.registry(), sender.actorEntity, edit.action);
     const bool valid = edit.action == BlockEditAction::Break ? edit.block == BlockData{} : edit.block.type != BlockType::Air;
     const bool legal = valid && target && *target == edit.blockPos;
-    const bool changed = legal && voxelWorld_.setBlock(edit.blockPos, edit.block);
-    const NetBlockUpdate update{edit.blockPos, voxelWorld_.getBlock(edit.blockPos)};
+    const bool changed = legal && chunkMap_.setBlock(edit.blockPos, edit.block);
+    const NetBlockUpdate update{edit.blockPos, chunkMap_.getBlock(edit.blockPos)};
     sender.pendingBlockUpdates.push_back(update);
     if (changed) {
         const glm::ivec3 chunkPos = ChunkLayout::blockToChunk(edit.blockPos);
@@ -774,8 +774,8 @@ bool GameServer::onChatRequest(uint32_t sessionId, const std::string& text) {
     if (source == sessions_.end() || !source->second.ready) {
         return sendPacket(sessionId, serializeCommandResponse({0, false, "Session is not ready."}));
     }
-    const auto& registry = actorWorld_.registry();
-    const auto* name = registry.try_get<NameComponent>(source->second.actor);
+    const auto& registry = actorManager_.registry();
+    const auto* name = registry.try_get<NameComponent>(source->second.actorEntity);
     if (!name) return sendPacket(sessionId, serializeCommandResponse({0, false, "Player name is unavailable."}));
     const ChatMessage message{name->name, text};
     const auto packet = serializeChatMessage(message);
@@ -797,10 +797,10 @@ CommandResponse GameServer::onCommandRequest(std::optional<uint32_t> sessionId, 
         if (sessionIt == sessions_.end() || !sessionIt->second.ready) return result(false, "Session is not ready.");
         if (command.requestId == 0 || command.requestId <= sessionIt->second.lastCommandRequestId) return result(false, "Invalid command request ID.");
         sessionIt->second.lastCommandRequestId = command.requestId;
-        playerEntity = sessionIt->second.actor;
+        playerEntity = sessionIt->second.actorEntity;
     }
     if (std::string error = validateCommand(command); !error.empty()) return result(false, std::move(error));
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     switch (command.operation) {
         case CommandOperation::Help: {
             auto response = commandHelp(command.arguments.empty() ? std::string_view{} : std::get<std::string>(command.arguments[0]));
@@ -836,9 +836,9 @@ CommandResponse GameServer::onCommandRequest(std::optional<uint32_t> sessionId, 
                 !glm::all(glm::lessThan(position, glm::vec3(ChunkLayout::kWorldMax)))) {
                 return result(false, "Position is outside the world.");
             }
-            const auto id = actorManager_.allocateId();
+            const auto id = actorReplication_.allocateId();
             const auto name = robotName.empty() ? "Robot" + std::to_string(id) : robotName;
-            if (actorWorld_.createRobot(id, name, position) == entt::null) return result(false, "Failed to create robot.");
+            if (actorManager_.createRobot(id, name, position) == entt::null) return result(false, "Failed to create robot.");
             return result(true, "Created robot " + std::to_string(id) + " '" + name + "'.");
         }
         case CommandOperation::DestroyRobot: {
@@ -846,12 +846,12 @@ CommandResponse GameServer::onCommandRequest(std::optional<uint32_t> sessionId, 
             if (!command.arguments.empty()) {
                 if (const auto* id = std::get_if<int64_t>(&command.arguments[0])) {
                     if (*id <= 0) return result(false, "Parameter 'id' must be positive.");
-                    entity = actorWorld_.getEntity(static_cast<ActorId>(*id));
+                    entity = actorManager_.getEntity(static_cast<ActorId>(*id));
                 } else {
                     const auto& name = std::get<std::string>(command.arguments[0]);
                     if (!isValidName(name)) return result(false, "Name must be single-line UTF-8, at most " + std::to_string(kMaxNameCharacters) + " characters.");
-                    for (const auto id : actorWorld_.findActorsByName(name)) {
-                        const auto candidate = actorWorld_.getEntity(id);
+                    for (const auto id : actorManager_.findActorsByName(name)) {
+                        const auto candidate = actorManager_.getEntity(id);
                         if (registry.all_of<RobotComponent>(candidate)) {
                             entity = candidate;
                             break;
@@ -867,7 +867,7 @@ CommandResponse GameServer::onCommandRequest(std::optional<uint32_t> sessionId, 
             const ActorId id = registry.get<ActorComponent>(entity).id;
             const auto* name = registry.try_get<NameComponent>(entity);
             const std::string actorName = name ? name->name : std::string{};
-            if (!actorWorld_.destroyActor(id)) return result(false, "Failed to destroy robot.");
+            if (!actorManager_.destroyActor(id)) return result(false, "Failed to destroy robot.");
             return result(true, "Destroyed robot " + std::to_string(id) + " '" + actorName + "'.");
         }
         default: return result(false, "Unknown command operation.");

@@ -65,11 +65,11 @@ table ActorState {
   velocity:Vec3;
   yaw:float;
   pitch:float;
-  entity_type:ubyte;
+  actor_type:ubyte;
   player_mode:ubyte;
 }
 
-table EntitySnapshot {
+table ActorSnapshot {
   actors:[ActorState];
 }
 
@@ -164,7 +164,7 @@ union NetMessagePayload {
   ServerHello,
   WorldTimeSync,
   ClientInput,
-  EntitySnapshot,
+  ActorSnapshot,
   ChunkUpsertBatch,
   ChunkUnloadBatch,
   BlockEdit,

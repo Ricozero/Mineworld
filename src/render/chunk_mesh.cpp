@@ -9,7 +9,7 @@
 
 #include "chunk/block.h"
 #include "chunk/chunk.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "common/profiler.h"
 #include "render/block_visual.h"
 #include "render/world_lighting.h"
@@ -254,11 +254,11 @@ void appendFace(std::vector<ChunkVertex>& vertices, glm::ivec3 localPos, size_t 
 
 }  // namespace
 
-void buildChunkMesh(const VoxelWorld& voxelWorld, glm::ivec3 chunkPos, ChunkMesh& out) {
+void buildChunkMesh(const ChunkMap& chunkMap, glm::ivec3 chunkPos, ChunkMesh& out) {
     out.vertices.clear();
     out.connectivity = kOpenChunkFaceConnectivity;
 
-    const Chunk* chunkPtr = voxelWorld.findChunk(chunkPos);
+    const Chunk* chunkPtr = chunkMap.findChunk(chunkPos);
     if (chunkPtr == nullptr) {
         return;
     }
@@ -269,7 +269,7 @@ void buildChunkMesh(const VoxelWorld& voxelWorld, glm::ivec3 chunkPos, ChunkMesh
 
     std::array<const Chunk*, 6> neighbors{};
     for (size_t face = 0; face < neighbors.size(); ++face) {
-        neighbors[face] = voxelWorld.findChunk(chunkPos + kChunkFaceOffsets[face]);
+        neighbors[face] = chunkMap.findChunk(chunkPos + kChunkFaceOffsets[face]);
     }
 
     const RowMasks air = buildAirRows(chunk);

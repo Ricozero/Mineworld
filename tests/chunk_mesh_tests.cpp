@@ -6,7 +6,7 @@
 #include <queue>
 #include <vector>
 
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "chunk_test_support.h"
 #include "render/block_visual.h"
 #include "render/chunk_mesh.h"
@@ -118,7 +118,7 @@ uint32_t referenceFaceNormal(int face) {
            (static_cast<uint32_t>(normal.y * 127 + 128) << 8) | (static_cast<uint32_t>(normal.z * 127 + 128) << 16);
 }
 
-BlockData blockAcross(const VoxelWorld& world, glm::ivec3 chunkPos, glm::ivec3 localPos) {
+BlockData blockAcross(const ChunkMap& chunkMap, glm::ivec3 chunkPos, glm::ivec3 localPos) {
     for (int axis = 0; axis < 3; ++axis) {
         if (localPos[axis] < 0) {
             localPos[axis] += kSize;
@@ -128,13 +128,13 @@ BlockData blockAcross(const VoxelWorld& world, glm::ivec3 chunkPos, glm::ivec3 l
             chunkPos[axis] += 1;
         }
     }
-    const Chunk* chunk = world.findChunk(chunkPos);
+    const Chunk* chunk = chunkMap.findChunk(chunkPos);
     return chunk == nullptr ? BlockData{} : chunk->getBlock(localPos);
 }
 
-std::vector<ChunkVertex> referenceMesh(const VoxelWorld& world, glm::ivec3 chunkPos) {
+std::vector<ChunkVertex> referenceMesh(const ChunkMap& chunkMap, glm::ivec3 chunkPos) {
     std::vector<ChunkVertex> vertices;
-    const Chunk* chunk = world.findChunk(chunkPos);
+    const Chunk* chunk = chunkMap.findChunk(chunkPos);
     if (chunk == nullptr || chunk->isEmpty()) {
         return vertices;
     }
@@ -148,7 +148,7 @@ std::vector<ChunkVertex> referenceMesh(const VoxelWorld& world, glm::ivec3 chunk
                     continue;
                 }
                 for (int face = 0; face < 6; ++face) {
-                    if (blockAcross(world, chunkPos, localPos + kChunkFaceOffsets[face]).type != BlockType::Air) {
+                    if (blockAcross(chunkMap, chunkPos, localPos + kChunkFaceOffsets[face]).type != BlockType::Air) {
                         continue;
                     }
                     const uint32_t normal = referenceFaceNormal(face);
@@ -180,8 +180,8 @@ ChunkFaceConnectivity connectivityFromMask(uint32_t mask) {
     return connectivity;
 }
 
-ChunkFaceConnectivity referenceMeshConnectivity(const VoxelWorld& world, glm::ivec3 chunkPos) {
-    const Chunk* chunk = world.findChunk(chunkPos);
+ChunkFaceConnectivity referenceMeshConnectivity(const ChunkMap& chunkMap, glm::ivec3 chunkPos) {
+    const Chunk* chunk = chunkMap.findChunk(chunkPos);
     if (chunk == nullptr || chunk->isEmpty()) {
         return kOpenChunkFaceConnectivity;
     }
@@ -212,29 +212,29 @@ std::vector<MeshQuad> sortedQuads(const std::vector<ChunkVertex>& vertices) {
     return quads;
 }
 
-void loadUniform(VoxelWorld& world, glm::ivec3 chunkPos, BlockData block) {
-    world.loadChunk(chunkPos, ChunkData{block});
+void loadUniform(ChunkMap& chunkMap, glm::ivec3 chunkPos, BlockData block) {
+    chunkMap.loadChunk(chunkPos, ChunkData{block});
 }
 
-void loadPalette(VoxelWorld& world, glm::ivec3 chunkPos, const std::array<BlockData, kBlockCount>& blocks) {
+void loadPalette(ChunkMap& chunkMap, glm::ivec3 chunkPos, const std::array<BlockData, kBlockCount>& blocks) {
     ChunkData data;
     data.set(0, BlockData{BlockType::Stone});
     for (size_t index = 0; index < kBlockCount; ++index) {
         data.set(index, blocks[index]);
     }
-    world.loadChunk(chunkPos, std::move(data));
+    chunkMap.loadChunk(chunkPos, std::move(data));
 }
 
-void compareMesh(ChunkMesh& scratch, const VoxelWorld& world, glm::ivec3 chunkPos, const char* what) {
+void compareMesh(ChunkMesh& scratch, const ChunkMap& chunkMap, glm::ivec3 chunkPos, const char* what) {
     SCOPED_TRACE(what);
-    buildChunkMesh(world, chunkPos, scratch);
+    buildChunkMesh(chunkMap, chunkPos, scratch);
     ASSERT_EQ(scratch.vertices.size() % 4, 0u) << "Vertices must form whole quads";
 
-    const std::vector<MeshQuad> expected = sortedQuads(referenceMesh(world, chunkPos));
+    const std::vector<MeshQuad> expected = sortedQuads(referenceMesh(chunkMap, chunkPos));
     const std::vector<MeshQuad> actual = sortedQuads(scratch.vertices);
     EXPECT_EQ(actual, expected);
 
-    const ChunkFaceConnectivity expectedConnectivity = referenceMeshConnectivity(world, chunkPos);
+    const ChunkFaceConnectivity expectedConnectivity = referenceMeshConnectivity(chunkMap, chunkPos);
     EXPECT_EQ(scratch.connectivity, expectedConnectivity);
 }
 
@@ -245,40 +245,40 @@ TEST(ChunkMeshTest, MatchesReferenceMesher) {
     ChunkMesh scratch;
 
     {
-        VoxelWorld world;
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "missing chunk"));
+        ChunkMap chunkMap;
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "missing chunk"));
     }
     {
-        VoxelWorld world;
-        loadUniform(world, center, BlockData{});
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "uniform air chunk"));
+        ChunkMap chunkMap;
+        loadUniform(chunkMap, center, BlockData{});
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "uniform air chunk"));
     }
     {
-        VoxelWorld world;
-        loadUniform(world, center, BlockData{BlockType::Stone});
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "uniform solid chunk without neighbours"));
+        ChunkMap chunkMap;
+        loadUniform(chunkMap, center, BlockData{BlockType::Stone});
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "uniform solid chunk without neighbours"));
     }
     {
-        VoxelWorld world;
-        loadUniform(world, center, BlockData{BlockType::Stone});
+        ChunkMap chunkMap;
+        loadUniform(chunkMap, center, BlockData{BlockType::Stone});
         for (const glm::ivec3& offset : kChunkFaceOffsets) {
-            loadUniform(world, center + offset, BlockData{BlockType::Dirt});
+            loadUniform(chunkMap, center + offset, BlockData{BlockType::Dirt});
         }
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "uniform solid chunk sealed by neighbours"));
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "uniform solid chunk sealed by neighbours"));
     }
     {
-        VoxelWorld world;
-        loadUniform(world, center, BlockData{BlockType::Stone});
-        loadUniform(world, center + kChunkFaceOffsets[2], BlockData{});
-        loadUniform(world, center + kChunkFaceOffsets[5], BlockData{BlockType::Sand});
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "uniform solid chunk with mixed neighbours"));
+        ChunkMap chunkMap;
+        loadUniform(chunkMap, center, BlockData{BlockType::Stone});
+        loadUniform(chunkMap, center + kChunkFaceOffsets[2], BlockData{});
+        loadUniform(chunkMap, center + kChunkFaceOffsets[5], BlockData{BlockType::Sand});
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "uniform solid chunk with mixed neighbours"));
     }
     {
         std::array<BlockData, kBlockCount> blocks;
         blocks.fill(BlockData{BlockType::Wood, BlockOrientation::Up});
-        VoxelWorld world;
-        loadPalette(world, center, blocks);
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "solid palette chunk"));
+        ChunkMap chunkMap;
+        loadPalette(chunkMap, center, blocks);
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "solid palette chunk"));
     }
     {
         std::array<BlockData, kBlockCount> blocks;
@@ -293,17 +293,17 @@ TEST(ChunkMeshTest, MatchesReferenceMesher) {
         for (int y = 0; y < 8; ++y) {
             blocks[blockIndex(4, y, 4)] = BlockData{};
         }
-        VoxelWorld world;
-        loadPalette(world, center, blocks);
-        loadUniform(world, center + kChunkFaceOffsets[3], BlockData{BlockType::Stone});
-        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "floor with a shaft"));
+        ChunkMap chunkMap;
+        loadPalette(chunkMap, center, blocks);
+        loadUniform(chunkMap, center + kChunkFaceOffsets[3], BlockData{BlockType::Stone});
+        ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "floor with a shaft"));
     }
 
     std::array<BlockData, kBlockCount> blocks;
     for (int density = 5; density < 100; density += 17) {
         for (int trial = 0; trial < 12; ++trial) {
             SCOPED_TRACE(testing::Message() << "Density: " << density << ", trial: " << trial);
-            VoxelWorld world;
+            ChunkMap chunkMap;
             for (size_t index = 0; index < kBlockCount; ++index) {
                 if (rng.below(100) >= static_cast<uint32_t>(density)) {
                     blocks[index] = BlockData{};
@@ -313,24 +313,24 @@ TEST(ChunkMeshTest, MatchesReferenceMesher) {
                     static_cast<BlockType>(1 + rng.below(static_cast<uint32_t>(BlockType::Count) - 1)),
                     static_cast<BlockOrientation>(rng.below(static_cast<uint32_t>(BlockOrientation::Count)))};
             }
-            loadPalette(world, center, blocks);
+            loadPalette(chunkMap, center, blocks);
 
             for (const glm::ivec3& offset : kChunkFaceOffsets) {
                 switch (rng.below(4)) {
                     case 0: break;
-                    case 1: loadUniform(world, center + offset, BlockData{}); break;
-                    case 2: loadUniform(world, center + offset, BlockData{BlockType::Stone}); break;
+                    case 1: loadUniform(chunkMap, center + offset, BlockData{}); break;
+                    case 2: loadUniform(chunkMap, center + offset, BlockData{BlockType::Stone}); break;
                     default: {
                         std::array<BlockData, kBlockCount> neighborBlocks;
                         for (size_t index = 0; index < kBlockCount; ++index) {
                             neighborBlocks[index] = rng.below(2) == 0 ? BlockData{} : BlockData{BlockType::Dirt};
                         }
-                        loadPalette(world, center + offset, neighborBlocks);
+                        loadPalette(chunkMap, center + offset, neighborBlocks);
                         break;
                     }
                 }
             }
-            ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, world, center, "random chunk"));
+            ASSERT_NO_FATAL_FAILURE(compareMesh(scratch, chunkMap, center, "random chunk"));
         }
     }
 }
@@ -339,12 +339,12 @@ TEST(ChunkMeshTest, GrassAndWoodSelectFaceTexturesWithUprightSideUVs) {
     EXPECT_EQ(blockTextureLayer(BlockType::Count, 0), 0);
     EXPECT_EQ(blockTextureLayer(BlockType::Stone, 6), 0);
     for (const auto type : {BlockType::Grass, BlockType::Wood}) {
-        VoxelWorld world;
+        ChunkMap chunkMap;
         std::array<BlockData, kBlockCount> blocks{};
         blocks[blockIndex(8, 8, 8)] = BlockData{type};
-        loadPalette(world, {}, blocks);
+        loadPalette(chunkMap, {}, blocks);
         ChunkMesh mesh;
-        buildChunkMesh(world, {}, mesh);
+        buildChunkMesh(chunkMap, {}, mesh);
         ASSERT_EQ(mesh.vertices.size(), 24);
         const int16_t side = static_cast<int16_t>(type == BlockType::Grass ? BlockTexture::GrassSide : BlockTexture::WoodSide);
         const int16_t top = static_cast<int16_t>(type == BlockType::Grass ? BlockTexture::GrassTop : BlockTexture::WoodTop);

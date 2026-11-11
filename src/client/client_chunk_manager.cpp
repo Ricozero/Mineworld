@@ -4,7 +4,7 @@
 #include <iterator>
 #include <utility>
 
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "common/log.h"
 
 namespace {
@@ -13,7 +13,7 @@ constexpr auto kMeshRebuildDelay = std::chrono::milliseconds(50);
 
 }  // namespace
 
-ClientChunkManager::ClientChunkManager(VoxelWorld& world, bool meshingEnabled) : world_(world), meshingEnabled_(meshingEnabled) {
+ClientChunkManager::ClientChunkManager(ChunkMap& chunkMap, bool meshingEnabled) : chunkMap_(chunkMap), meshingEnabled_(meshingEnabled) {
     if (meshingEnabled_ && !meshPool_.initialize()) {
         logging::error("Chunk mesh pool failed to initialize");
     }
@@ -31,7 +31,7 @@ void ClientChunkManager::clearCoreChunks() {
 bool ClientChunkManager::areCoreChunksReady() const {
     for (const glm::ivec3& chunkPos : coreChunks_) {
         if (!meshingEnabled_) {
-            if (world_.findChunk(chunkPos) == nullptr) {
+            if (chunkMap_.findChunk(chunkPos) == nullptr) {
                 return false;
             }
             continue;
@@ -45,7 +45,7 @@ bool ClientChunkManager::areCoreChunksReady() const {
 }
 
 bool ClientChunkManager::upsert(glm::ivec3 chunkPos, ChunkData&& data) {
-    if (!world_.loadChunk(chunkPos, std::move(data))) {
+    if (!chunkMap_.loadChunk(chunkPos, std::move(data))) {
         return false;
     }
     if (!meshingEnabled_) {
@@ -86,7 +86,7 @@ bool ClientChunkManager::unload(glm::ivec3 chunkPos) {
         entries_.erase(entryIt);
     }
 
-    world_.unloadChunk(chunkPos);
+    chunkMap_.unloadChunk(chunkPos);
     coreChunks_.erase(chunkPos);
 
     for (const glm::ivec3& offset : kChunkFaceOffsets) {
@@ -96,7 +96,7 @@ bool ClientChunkManager::unload(glm::ivec3 chunkPos) {
 }
 
 bool ClientChunkManager::updateBlock(glm::ivec3 blockPos, BlockData block) {
-    if (!world_.setBlock(blockPos, block)) return false;
+    if (!chunkMap_.setBlock(blockPos, block)) return false;
     if (!meshingEnabled_) return true;
     const glm::ivec3 chunkPos = ChunkLayout::blockToChunk(blockPos);
     const glm::ivec3 localPos = ChunkLayout::worldToLocal(blockPos);
@@ -138,7 +138,7 @@ ClientChunkManager::MeshTaskResult ClientChunkManager::completeMeshTask(const Me
     if (entry.meshState != MeshState::Building || task.generation != entry.meshGeneration) {
         return MeshTaskResult::Discarded;
     }
-    if (world_.findChunk(task.chunkPos) == nullptr) {
+    if (chunkMap_.findChunk(task.chunkPos) == nullptr) {
         markDirty(task.chunkPos, entry, MeshPriority::ChunkUpdate);
         return MeshTaskResult::Discarded;
     }
@@ -174,7 +174,7 @@ ClientChunkManager::MeshTaskResult ClientChunkManager::completeMeshTask(const Me
 
 void ClientChunkManager::scheduleMeshRebuild(glm::ivec3 chunkPos, MeshPriority priority) {
     auto it = entries_.find(chunkPos);
-    if (it == entries_.end() || world_.findChunk(chunkPos) == nullptr) {
+    if (it == entries_.end() || chunkMap_.findChunk(chunkPos) == nullptr) {
         return;
     }
 

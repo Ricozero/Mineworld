@@ -2,15 +2,15 @@
 
 #include <vector>
 
-#include "actor/actor_world.h"
+#include "actor/actor_manager.h"
 #include "net/net_protocol.h"
 
-class ServerActorManager {
+class ServerActorReplication {
 public:
-    explicit ServerActorManager(ActorWorld& world);
+    explicit ServerActorReplication(ActorManager& actorManager);
 
-    ServerActorManager(const ServerActorManager&) = delete;
-    ServerActorManager& operator=(const ServerActorManager&) = delete;
+    ServerActorReplication(const ServerActorReplication&) = delete;
+    ServerActorReplication& operator=(const ServerActorReplication&) = delete;
 
     ActorId allocateId();
 
@@ -18,7 +18,7 @@ public:
     void selectSnapshot(glm::vec3 center, float radius, std::vector<const NetActorState*>& selected) const;
 
 private:
-    ActorWorld& world_;
+    ActorManager& actorManager_;
     ActorId nextId_ = 1;
     std::vector<NetActorState> snapshotStates_;
 };

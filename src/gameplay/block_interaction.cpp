@@ -5,10 +5,10 @@
 
 #include "actor/player_model.h"
 #include "chunk/chunk_layout.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "common/orientation.h"
 
-std::optional<BlockHit> selectPlayerBlock(const VoxelWorld& world, const TransformComponent& transform) {
+std::optional<BlockHit> selectPlayerBlock(const ChunkMap& chunkMap, const TransformComponent& transform) {
     const glm::vec3 origin = transform.position + glm::vec3(0.0f, kPlayerModel.eyeHeight(), 0.0f);
     const glm::dvec3 ray{orientation::fromYawPitchDegrees(transform.rotation.y, transform.rotation.x).forward};
     for (int axis = 0; axis < 3; ++axis) {
@@ -30,7 +30,7 @@ std::optional<BlockHit> selectPlayerBlock(const VoxelWorld& world, const Transfo
     glm::ivec3 normal{0};
     double distance = 0.0;
     while (distance <= kBlockReach) {
-        const BlockQueryResult result = world.queryBlock(cell);
+        const BlockQueryResult result = chunkMap.queryBlock(cell);
         if (result == BlockQueryResult::Unknown) return std::nullopt;
         if (result == BlockQueryResult::Solid) return BlockHit{cell, normal, static_cast<float>(distance)};
         int axis = 0;
@@ -45,16 +45,16 @@ std::optional<BlockHit> selectPlayerBlock(const VoxelWorld& world, const Transfo
     return std::nullopt;
 }
 
-std::optional<glm::ivec3> blockEditTarget(const VoxelWorld& world, const entt::registry& registry, entt::entity player, BlockEditAction action) {
+std::optional<glm::ivec3> blockEditTarget(const ChunkMap& chunkMap, const entt::registry& registry, entt::entity player, BlockEditAction action) {
     if (!registry.valid(player) || !registry.all_of<TransformComponent, PlayerComponent>(player) ||
         !player_rules::canInteractBlocks[registry.get<PlayerComponent>(player).mode]) return std::nullopt;
-    const auto hit = selectPlayerBlock(world, registry.get<TransformComponent>(player));
+    const auto hit = selectPlayerBlock(chunkMap, registry.get<TransformComponent>(player));
     if (!hit) return std::nullopt;
     if (action == BlockEditAction::Break) return hit->blockPos;
     if (hit->faceNormal == glm::ivec3(0)) return std::nullopt;
     const glm::ivec3 target = hit->blockPos + hit->faceNormal;
     if (!ChunkLayout::isChunkInWorld(ChunkLayout::blockToChunk(target)) ||
-        world.queryBlock(target) != BlockQueryResult::Empty) return std::nullopt;
+        chunkMap.queryBlock(target) != BlockQueryResult::Empty) return std::nullopt;
 
     const glm::vec3 blockMin(target);
     const glm::vec3 blockMax = blockMin + glm::vec3(1.0f);

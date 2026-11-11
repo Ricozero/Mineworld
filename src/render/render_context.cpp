@@ -30,7 +30,7 @@
 #include <type_traits>
 #include <vector>
 
-#include "actor/actor_world.h"
+#include "actor/actor_manager.h"
 #include "actor/entity.h"
 #include "actor/player_model.h"
 #include "chunk/chunk_layout.h"
@@ -712,7 +712,7 @@ void RenderContext::setCamera(const TransformComponent& transform, entt::entity 
     cameraPosition_ = transform.position;
     cameraYaw_ = transform.rotation.y;
     cameraPitch_ = transform.rotation.x;
-    hiddenEntity_ = entt::null;
+    hiddenActor_ = entt::null;
     if (!modelVisible) return;
 
     constexpr float kCameraDistance = 4.0f;
@@ -720,7 +720,7 @@ void RenderContext::setCamera(const TransformComponent& transform, entt::entity 
     switch (cameraViewMode_) {
         case CameraViewMode::FirstPerson:
             cameraPosition_.y += kPlayerModel.eyeHeight();
-            hiddenEntity_ = localPlayer;
+            hiddenActor_ = localPlayer;
             break;
         case CameraViewMode::ThirdPersonFront:
             cameraYaw_ += 180.0f;
@@ -734,7 +734,7 @@ void RenderContext::setCamera(const TransformComponent& transform, entt::entity 
     }
 }
 
-void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const WorldTime& time) {
+void RenderContext::render(const ActorManager& actorManager, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const WorldTime& time) {
     if (!window_ || !bgfxInitialized_) {
         return;
     }
@@ -779,14 +779,14 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
         bx::Handedness::Right);
     float cullingViewProjection[16];
     bx::mtxMul(cullingViewProjection, view, cullingProjection);
-    renderWorld(actorWorld, chunkManager, chunkCuller, Frustum::fromViewProjection(cullingViewProjection));
+    renderWorld(actorManager, chunkManager, chunkCuller, Frustum::fromViewProjection(cullingViewProjection));
 
     recordBgfxStats(bgfx::getStats());
 
     if (imguiContext_) {
         ImGui::SetCurrentContext(imguiContext_);
 
-        renderEntityNames(actorWorld, cullingViewProjection);
+        renderActorNames(actorManager, cullingViewProjection);
         if (profilerMode_ != ProfilerMode::Hidden) {
             renderProfilerOverlay();
         }
@@ -813,7 +813,7 @@ void RenderContext::render(const ActorWorld& actorWorld, ClientChunkManager& chu
 
 void RenderContext::resetInGameState() {
     cameraViewMode_ = CameraViewMode::FirstPerson;
-    hiddenEntity_ = entt::null;
+    hiddenActor_ = entt::null;
 
     lastMouseX_ = 0.0;
     lastMouseY_ = 0.0;
@@ -859,8 +859,8 @@ RenderContext::InGameMenuAction RenderContext::consumeInGameMenuAction() {
 bool RenderContext::loadShaders() {
     colorShader_ = resources_.load<ShaderProgramRes>("color", {"vs_color.sc.bin", "fs_color.sc.bin"});
     if (!colorShader_) return false;
-    entityShader_ = resources_.load<ShaderProgramRes>("entity", {"vs_entity.sc.bin", "fs_entity.sc.bin"});
-    if (!entityShader_) return false;
+    actorShader_ = resources_.load<ShaderProgramRes>("actor", {"vs_actor.sc.bin", "fs_actor.sc.bin"});
+    if (!actorShader_) return false;
     chunkShader_ = resources_.load<ShaderProgramRes>("chunk", {"vs_chunk.sc.bin", "fs_chunk.sc.bin"});
     if (!chunkShader_) return false;
     constexpr const char* lightingNames[] = {"u_sunDirection", "u_sunColor", "u_moonColor", "u_ambientColor"};
@@ -883,7 +883,7 @@ bool RenderContext::loadShaders() {
 
 void RenderContext::destroyShaders() {
     colorShader_ = {};
-    entityShader_ = {};
+    actorShader_ = {};
     chunkShader_ = {};
     blockTextures_ = {};
     for (auto& uniform : lightingUniforms_) destroyHandle<bgfx::UniformHandle>(uniform);
@@ -1074,16 +1074,16 @@ void RenderContext::renderSky(const world_lighting::Lighting& lighting, const fl
     bgfx::submit(kSkyView, shader->program);
 }
 
-void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum) {
+void RenderContext::renderWorld(const ActorManager& actorManager, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum) {
     MW_PROFILE_SCOPE("Render.World");
 
     const auto* colorShader = resources_.get(colorShader_);
-    const auto* entityShader = resources_.get(entityShader_);
+    const auto* actorShader = resources_.get(actorShader_);
     const auto* chunk = resources_.get(chunkShader_);
     const auto* textures = resources_.get(blockTextures_);
-    if (!colorShader || !entityShader || !chunk || !textures) return;
+    if (!colorShader || !actorShader || !chunk || !textures) return;
     const bgfx::ProgramHandle colorProgram = colorShader->program;
-    const bgfx::ProgramHandle entityProgram = entityShader->program;
+    const bgfx::ProgramHandle actorProgram = actorShader->program;
     const bgfx::ProgramHandle chunkProgram = chunk->program;
     const ChunkRenderView renderData = chunkManager.renderData();
     const auto chunks = renderData.chunks;
@@ -1144,41 +1144,41 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
     }
 
     {
-        MW_PROFILE_SCOPE("Render.World.Entities");
+        MW_PROFILE_SCOPE("Render.World.Actors");
 
-        MeshBuilder entityBatch;
-        entityBatch.vertices.reserve(8192);
-        entityBatch.indices.reserve(12288);
-        const auto& registry = actorWorld.registry();
+        MeshBuilder actorBatch;
+        actorBatch.vertices.reserve(8192);
+        actorBatch.indices.reserve(12288);
+        const auto& registry = actorManager.registry();
         auto view = registry.view<TransformComponent, MeshComponent>();
-        MW_PROFILE_GAUGE("Render.VisibleEntities", static_cast<double>(view.size_hint()));
+        MW_PROFILE_GAUGE("Render.VisibleActors", static_cast<double>(view.size_hint()));
         for (auto entity : view) {
             const auto& meshComp = view.get<MeshComponent>(entity);
             const auto* player = registry.try_get<PlayerComponent>(entity);
-            if (entity == hiddenEntity_ || (player && !player_rules::modelVisible[player->mode])) {
+            if (entity == hiddenActor_ || (player && !player_rules::modelVisible[player->mode])) {
                 continue;
             }
 
             const bool actorModel = player || registry.all_of<RobotComponent>(entity);
             const size_t requiredVertices = actorModel ? kPlayerModelVertexCount : kBoxVertexCount;
-            if (entityBatch.vertices.size() + requiredVertices > kMaxBatchVertices) {
+            if (actorBatch.vertices.size() + requiredVertices > kMaxBatchVertices) {
                 setLightingUniforms();
-                submitMeshBatch(entityBatch, entityProgram.idx, kDepthLast);
-                entityBatch.vertices.clear();
-                entityBatch.indices.clear();
+                submitMeshBatch(actorBatch, actorProgram.idx, kDepthLast);
+                actorBatch.vertices.clear();
+                actorBatch.indices.clear();
             }
             const auto& transform = view.get<TransformComponent>(entity);
             const glm::vec3 color(meshComp.color);
             if (actorModel) {
-                addPlayerModel(entityBatch, transform, color);
+                addPlayerModel(actorBatch, transform, color);
             } else {
                 const glm::vec3 center = transform.position + glm::vec3(0.0f, 0.91f, 0.0f);
-                addOrientedBox(entityBatch, center, glm::vec3(0.35f, 0.90f, 0.35f), transform.rotation.y, color);
+                addOrientedBox(actorBatch, center, glm::vec3(0.35f, 0.90f, 0.35f), transform.rotation.y, color);
             }
         }
 
         setLightingUniforms();
-        submitMeshBatch(entityBatch, entityProgram.idx, kDepthLast);
+        submitMeshBatch(actorBatch, actorProgram.idx, kDepthLast);
     }
 
     {
@@ -1215,16 +1215,16 @@ void RenderContext::renderWorld(const ActorWorld& actorWorld, const ClientChunkM
     }
 }
 
-void RenderContext::renderEntityNames(const ActorWorld& actorWorld, const float* viewProjection) {
-    MW_PROFILE_SCOPE("Render.EntityNames");
+void RenderContext::renderActorNames(const ActorManager& actorManager, const float* viewProjection) {
+    MW_PROFILE_SCOPE("Render.ActorNames");
     constexpr float kMaxDistance = 64.0f;
-    const auto& registry = actorWorld.registry();
+    const auto& registry = actorManager.registry();
     const auto view = registry.view<NameComponent, TransformComponent, MeshComponent>();
     auto* drawList = ImGui::GetBackgroundDrawList();
     for (const auto entity : view) {
         const auto& name = view.get<NameComponent>(entity).name;
         const auto* player = registry.try_get<PlayerComponent>(entity);
-        if (name.empty() || entity == hiddenEntity_ || (player && !player_rules::modelVisible[player->mode])) {
+        if (name.empty() || entity == hiddenActor_ || (player && !player_rules::modelVisible[player->mode])) {
             continue;
         }
         const auto& transform = view.get<TransformComponent>(entity);

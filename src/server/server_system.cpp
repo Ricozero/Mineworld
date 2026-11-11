@@ -5,19 +5,19 @@
 #include <numbers>
 #include <random>
 
+#include "actor/actor_manager.h"
 #include "actor/actor_simulation.h"
-#include "actor/actor_world.h"
 #include "actor/entity.h"
 #include "common/profiler.h"
 
-void PhysicsSystem::update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float deltaTime) {
+void PhysicsSystem::update(ChunkMap& chunkMap, ActorManager& actorManager, float deltaTime) {
     MW_PROFILE_SCOPE("Server.Physics");
 
-    updateMovement(voxelWorld, actorWorld, deltaTime);
+    updateMovement(chunkMap, actorManager, deltaTime);
 }
 
-void PhysicsSystem::updateMovement(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float deltaTime) {
-    auto& registry = actorWorld.registry();
+void PhysicsSystem::updateMovement(ChunkMap& chunkMap, ActorManager& actorManager, float deltaTime) {
+    auto& registry = actorManager.registry();
 
     // Update robot AI inputs
     auto robotView = registry.view<RobotComponent, RandomMovementComponent, TransformComponent, ControllerInputComponent>();
@@ -51,10 +51,10 @@ void PhysicsSystem::updateMovement(VoxelWorld& voxelWorld, ActorWorld& actorWorl
     for (auto entity : actorView) {
         auto& input = actorView.get<ControllerInputComponent>(entity);
         if (input.jump) {
-            actor_simulation::refreshGrounded(voxelWorld, registry, entity);
+            actor_simulation::refreshGrounded(chunkMap, registry, entity);
         }
         actor_simulation::applyControllerInput(registry, entity, false);
-        actor_simulation::simulatePhysics(voxelWorld, registry, entity, deltaTime);
+        actor_simulation::simulatePhysics(chunkMap, registry, entity, deltaTime);
         input.jump = false;
     }
 }

@@ -6,9 +6,9 @@
 #include <unordered_set>
 #include <utility>
 
-#include "actor/actor_world.h"
+#include "actor/actor_manager.h"
 #include "actor/system.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "common/config.h"
 #include "net/net_interface.h"
 #include "net/net_protocol.h"
@@ -35,7 +35,7 @@ protected:
     void SetUp() override {
         ensureLogger();
         auto& config = AppConfig::instance();
-        config.entityViewRadius = 64.0f;
+        config.actorViewRadius = 64.0f;
         config.chunkViewRadiusHorizontal = 1;
         config.chunkViewRadiusVertical = 1;
     }
@@ -84,14 +84,14 @@ public:
     std::unordered_set<uint32_t> sessions;
 };
 
-class ActorWorldProbe final : public System {
+class ActorManagerProbe final : public System {
 public:
-    void update(VoxelWorld& voxels, ActorWorld& actors, float) override {
-        world = &actors;
-        terrain = &voxels;
+    void update(ChunkMap& chunkMap, ActorManager& actorManager, float) override {
+        this->actorManager = &actorManager;
+        this->chunkMap = &chunkMap;
     }
-    ActorWorld* world = nullptr;
-    VoxelWorld* terrain = nullptr;
+    ActorManager* actorManager = nullptr;
+    ChunkMap* chunkMap = nullptr;
 };
 
 inline void loadSpawnChunks(GameServer& server) {
@@ -99,13 +99,13 @@ inline void loadSpawnChunks(GameServer& server) {
     ASSERT_TRUE(server.isSpawnReady()) << "spawn column did not finish loading";
 }
 
-inline testing::AssertionResult latestActorSnapshot(const FakeServer& wire, uint32_t sessionId, NetEntitySnapshot& snapshot) {
+inline testing::AssertionResult latestActorSnapshot(const FakeServer& wire, uint32_t sessionId, NetActorSnapshot& snapshot) {
     for (auto it = wire.sent.rbegin(); it != wire.sent.rend(); ++it) {
-        if (it->sessionId == sessionId && deserializeEntitySnapshot(it->payload, snapshot)) {
+        if (it->sessionId == sessionId && deserializeActorSnapshot(it->payload, snapshot)) {
             return testing::AssertionSuccess();
         }
     }
-    return testing::AssertionFailure() << "No entity snapshot received for session " << sessionId;
+    return testing::AssertionFailure() << "No actor snapshot received for session " << sessionId;
 }
 
 }  // namespace test_support

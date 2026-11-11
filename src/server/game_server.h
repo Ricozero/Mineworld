@@ -15,12 +15,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include "actor/actor_world.h"
+#include "actor/actor_manager.h"
 #include "actor/system.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "net/net_interface.h"
 #include "net/net_protocol.h"
-#include "server/server_actor_manager.h"
+#include "server/server_actor_replication.h"
 #include "server/server_chunk_manager.h"
 
 class GameServer {
@@ -43,7 +43,7 @@ private:
     };
 
     struct Session {
-        static constexpr size_t kInitialEntitySnapshotBufferBytes = 8192;
+        static constexpr size_t kInitialActorSnapshotBufferBytes = 8192;
         static constexpr glm::ivec3 kInvalidChunkPos{std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
 
         uint32_t sessionId = 0;
@@ -52,9 +52,9 @@ private:
         double worldTimeSyncTimer = 0.0;
         uint64_t lastCommandRequestId = 0;
 
-        entt::entity actor = entt::null;
-        float entitySnapshotTimer = 0.0f;
-        flatbuffers::FlatBufferBuilder entitySnapshotBuilder{kInitialEntitySnapshotBufferBytes};
+        entt::entity actorEntity = entt::null;
+        float actorSnapshotTimer = 0.0f;
+        flatbuffers::FlatBufferBuilder actorSnapshotBuilder{kInitialActorSnapshotBufferBytes};
 
         glm::ivec3 lastChunkPos = kInvalidChunkPos;
         std::vector<glm::ivec3> cachedVisibleChunks;
@@ -66,7 +66,7 @@ private:
     };
 
     Session& getOrCreateSession(uint32_t sessionId);
-    void sendEntitySnapshot(Session& session, float deltaTime);
+    void sendActorSnapshot(Session& session, float deltaTime);
     void sendChunkUpdates(Session& session);
     void sendBlockUpdates(Session& session);
     void updateChunks();
@@ -99,9 +99,9 @@ private:
     WorldClock worldClock_;
     ServerChunkManager chunkManager_;
     std::mt19937 randomEngine_{std::random_device{}()};
-    VoxelWorld voxelWorld_;
-    ActorWorld actorWorld_;
-    ServerActorManager actorManager_{actorWorld_};
+    ChunkMap chunkMap_;
+    ActorManager actorManager_;
+    ServerActorReplication actorReplication_{actorManager_};
     std::vector<std::unique_ptr<System>> systems_;
 
     asio::io_context ioContext_;

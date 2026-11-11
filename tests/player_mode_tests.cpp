@@ -1,8 +1,8 @@
 #include <gtest/gtest.h>
 
+#include "actor/actor_manager.h"
 #include "actor/actor_simulation.h"
-#include "actor/actor_world.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "common/config.h"
 #include "gameplay/block_interaction.h"
 #include "net/net_protocol.h"
@@ -12,10 +12,10 @@ namespace {
 constexpr PlayerMode kModes[] = {PlayerMode::Survival, PlayerMode::Creative, PlayerMode::Spectator};
 
 TEST(PlayerModeTest, CreationAndEveryTransitionApplyRulesWithoutChangingRequestedMode) {
-    ActorWorld actors;
+    ActorManager actorManager;
     for (const auto initial : kModes) {
-        const auto entity = actors.createPlayer(static_cast<ActorId>(initial) + 1, "player", 1, {2.5f, 2.0f, 2.5f}, initial);
-        auto& registry = actors.registry();
+        const auto entity = actorManager.createPlayer(static_cast<ActorId>(initial) + 1, "player", 1, {2.5f, 2.0f, 2.5f}, initial);
+        auto& registry = actorManager.registry();
         ASSERT_TRUE(registry.valid(entity));
         auto check = [&](PlayerMode mode) {
             ASSERT_TRUE(registry.all_of<PhysicsComponent>(entity));
@@ -27,14 +27,14 @@ TEST(PlayerModeTest, CreationAndEveryTransitionApplyRulesWithoutChangingRequeste
         };
         ASSERT_NO_FATAL_FAILURE(check(initial));
         for (const auto target : kModes) {
-            actors.setPlayerMode(entity, initial);
+            actorManager.setPlayerMode(entity, initial);
             auto& physics = registry.get<PhysicsComponent>(entity);
             physics.velocity = {1, 2, 3};
             physics.acceleration = {4, 5, 6};
             physics.drag = 0.125f;
             physics.isGrounded = true;
             registry.get<ControllerInputComponent>(entity).jump = true;
-            actors.setPlayerMode(entity, target);
+            actorManager.setPlayerMode(entity, target);
             ASSERT_NO_FATAL_FAILURE(check(target));
             EXPECT_EQ(registry.get<ControllerInputComponent>(entity).playerMode, initial);
             EXPECT_FLOAT_EQ(physics.drag, 0.125f);
@@ -54,13 +54,13 @@ TEST(PlayerModeTest, CreationAndEveryTransitionApplyRulesWithoutChangingRequeste
 }
 
 TEST(PlayerMovementTest, FlyingUsesVelocityAndCreativeStopsAtWallsWhileSpectatorPasses) {
-    VoxelWorld world;
-    ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
-    ASSERT_TRUE(world.setBlock({5, 2, 2}, BlockData{BlockType::Stone}));
+    ChunkMap chunkMap;
+    ASSERT_TRUE(chunkMap.loadChunk({0, 0, 0}, ChunkData{}));
+    ASSERT_TRUE(chunkMap.setBlock({5, 2, 2}, BlockData{BlockType::Stone}));
     for (const auto mode : {PlayerMode::Creative, PlayerMode::Spectator}) {
-        ActorWorld actors;
-        const auto entity = actors.createPlayer(1, "player", 1, {2.5f, 2, 2.5f}, mode);
-        auto& registry = actors.registry();
+        ActorManager actorManager;
+        const auto entity = actorManager.createPlayer(1, "player", 1, {2.5f, 2, 2.5f}, mode);
+        auto& registry = actorManager.registry();
         auto& transform = registry.get<TransformComponent>(entity);
         auto& physics = registry.get<PhysicsComponent>(entity);
         auto& input = registry.get<ControllerInputComponent>(entity);
@@ -68,7 +68,7 @@ TEST(PlayerMovementTest, FlyingUsesVelocityAndCreativeStopsAtWallsWhileSpectator
         actor_simulation::applyControllerInput(registry, entity, false);
         EXPECT_EQ(transform.position, glm::vec3(2.5f, 2, 2.5f));
         EXPECT_EQ(physics.velocity, glm::vec3(10, 0, 0));
-        actor_simulation::simulatePhysics(world, registry, entity, 0.5f);
+        actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.5f);
         EXPECT_FLOAT_EQ(transform.position.y, 2.0f);
         if (mode == PlayerMode::Creative) {
             EXPECT_NEAR(transform.position.x, 4.649f, 0.001f);
@@ -79,39 +79,39 @@ TEST(PlayerMovementTest, FlyingUsesVelocityAndCreativeStopsAtWallsWhileSpectator
         input.move = {};
         actor_simulation::applyControllerInput(registry, entity, true);
         const auto stopped = transform.position;
-        actor_simulation::simulatePhysics(world, registry, entity, 0.1f);
+        actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.1f);
         EXPECT_EQ(transform.position, stopped);
     }
 }
 
 TEST(PlayerMovementTest, CreativeCollidesWithCeilingsAndFloorsAndCanLeaveContact) {
-    VoxelWorld world;
-    ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
-    ASSERT_TRUE(world.setBlock({2, 5, 2}, BlockData{BlockType::Stone}));
-    ASSERT_TRUE(world.setBlock({2, 1, 2}, BlockData{BlockType::Stone}));
-    ActorWorld actors;
-    const auto entity = actors.createPlayer(1, "player", 1, {2.5f, 2, 2.5f}, PlayerMode::Creative);
-    auto& registry = actors.registry();
+    ChunkMap chunkMap;
+    ASSERT_TRUE(chunkMap.loadChunk({0, 0, 0}, ChunkData{}));
+    ASSERT_TRUE(chunkMap.setBlock({2, 5, 2}, BlockData{BlockType::Stone}));
+    ASSERT_TRUE(chunkMap.setBlock({2, 1, 2}, BlockData{BlockType::Stone}));
+    ActorManager actorManager;
+    const auto entity = actorManager.createPlayer(1, "player", 1, {2.5f, 2, 2.5f}, PlayerMode::Creative);
+    auto& registry = actorManager.registry();
     auto& input = registry.get<ControllerInputComponent>(entity);
     auto& transform = registry.get<TransformComponent>(entity);
     input.move.y = 1.0f;
     actor_simulation::applyControllerInput(registry, entity, false);
-    actor_simulation::simulatePhysics(world, registry, entity, 0.5f);
+    actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.5f);
     EXPECT_NEAR(transform.position.y, 3.199f, 0.001f);
     input.move.y = -1.0f;
     actor_simulation::applyControllerInput(registry, entity, false);
-    actor_simulation::simulatePhysics(world, registry, entity, 0.2f);
+    actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.2f);
     EXPECT_NEAR(transform.position.y, 2.001f, 0.001f);
     input.move.y = 1.0f;
     actor_simulation::applyControllerInput(registry, entity, false);
-    actor_simulation::simulatePhysics(world, registry, entity, 0.05f);
+    actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.05f);
     EXPECT_NEAR(transform.position.y, 2.501f, 0.001f);
 }
 
 TEST(PlayerMovementTest, WalkingIgnoresVerticalAxisAndFlyingNormalizesAllAxes) {
-    ActorWorld actors;
-    const auto entity = actors.createPlayer(1, "player", 1, {}, PlayerMode::Survival);
-    auto& registry = actors.registry();
+    ActorManager actorManager;
+    const auto entity = actorManager.createPlayer(1, "player", 1, {}, PlayerMode::Survival);
+    auto& registry = actorManager.registry();
     auto& input = registry.get<ControllerInputComponent>(entity);
     auto& physics = registry.get<PhysicsComponent>(entity);
     physics.isGrounded = true;
@@ -126,7 +126,7 @@ TEST(PlayerMovementTest, WalkingIgnoresVerticalAxisAndFlyingNormalizesAllAxes) {
     actor_simulation::applyControllerInput(registry, entity, true);
     EXPECT_FLOAT_EQ(physics.velocity.y, -1.0f);
     for (const auto mode : {PlayerMode::Creative, PlayerMode::Spectator}) {
-        actors.setPlayerMode(entity, mode);
+        actorManager.setPlayerMode(entity, mode);
         registry.get<TransformComponent>(entity).rotation.x = 30.0f;
         input.move = {1, 1, 1};
         actor_simulation::applyControllerInput(registry, entity, true);
@@ -136,33 +136,33 @@ TEST(PlayerMovementTest, WalkingIgnoresVerticalAxisAndFlyingNormalizesAllAxes) {
 }
 
 TEST(PlayerMovementTest, UnknownTerrainStopsCreativeButNotSpectator) {
-    VoxelWorld world;
-    ActorWorld actors;
-    const auto entity = actors.createPlayer(1, "player", 1, {}, PlayerMode::Creative);
-    auto& registry = actors.registry();
+    ChunkMap chunkMap;
+    ActorManager actorManager;
+    const auto entity = actorManager.createPlayer(1, "player", 1, {}, PlayerMode::Creative);
+    auto& registry = actorManager.registry();
     auto& transform = registry.get<TransformComponent>(entity);
     registry.get<ControllerInputComponent>(entity).move = {1, 0, 0};
     actor_simulation::applyControllerInput(registry, entity, false);
-    actor_simulation::simulatePhysics(world, registry, entity, 0.1f);
+    actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.1f);
     EXPECT_EQ(transform.position, glm::vec3(0));
-    actors.setPlayerMode(entity, PlayerMode::Spectator);
+    actorManager.setPlayerMode(entity, PlayerMode::Spectator);
     actor_simulation::applyControllerInput(registry, entity, false);
-    actor_simulation::simulatePhysics(world, registry, entity, 0.1f);
+    actor_simulation::simulatePhysics(chunkMap, registry, entity, 0.1f);
     EXPECT_EQ(transform.position, glm::vec3(1, 0, 0));
 }
 
 TEST(PlayerModeTest, CreativeCanEditBlocksAndItsBodyStillPreventsPlacement) {
-    VoxelWorld world;
-    ASSERT_TRUE(world.loadChunk({0, 0, 0}, ChunkData{}));
-    ASSERT_TRUE(world.setBlock({5, 2, 2}, BlockData{BlockType::Stone}));
-    ActorWorld actors;
-    const auto entity = actors.createPlayer(1, "player", 1, {2.5f, 1, 2.5f}, PlayerMode::Creative);
-    EXPECT_EQ(blockEditTarget(world, actors.registry(), entity, BlockEditAction::Break), glm::ivec3(5, 2, 2));
-    EXPECT_EQ(blockEditTarget(world, actors.registry(), entity, BlockEditAction::Place), glm::ivec3(4, 2, 2));
-    actors.registry().get<TransformComponent>(entity).position.x = 4.5f;
-    EXPECT_FALSE(blockEditTarget(world, actors.registry(), entity, BlockEditAction::Place));
-    actors.setPlayerMode(entity, PlayerMode::Spectator);
-    EXPECT_FALSE(blockEditTarget(world, actors.registry(), entity, BlockEditAction::Break));
+    ChunkMap chunkMap;
+    ASSERT_TRUE(chunkMap.loadChunk({0, 0, 0}, ChunkData{}));
+    ASSERT_TRUE(chunkMap.setBlock({5, 2, 2}, BlockData{BlockType::Stone}));
+    ActorManager actorManager;
+    const auto entity = actorManager.createPlayer(1, "player", 1, {2.5f, 1, 2.5f}, PlayerMode::Creative);
+    EXPECT_EQ(blockEditTarget(chunkMap, actorManager.registry(), entity, BlockEditAction::Break), glm::ivec3(5, 2, 2));
+    EXPECT_EQ(blockEditTarget(chunkMap, actorManager.registry(), entity, BlockEditAction::Place), glm::ivec3(4, 2, 2));
+    actorManager.registry().get<TransformComponent>(entity).position.x = 4.5f;
+    EXPECT_FALSE(blockEditTarget(chunkMap, actorManager.registry(), entity, BlockEditAction::Place));
+    actorManager.setPlayerMode(entity, PlayerMode::Spectator);
+    EXPECT_FALSE(blockEditTarget(chunkMap, actorManager.registry(), entity, BlockEditAction::Break));
 }
 
 TEST(PlayerModeProtocolTest, EveryModeRoundTripsInHelloInputAndSnapshot) {
@@ -184,11 +184,11 @@ TEST(PlayerModeProtocolTest, EveryModeRoundTripsInHelloInputAndSnapshot) {
         flatbuffers::FlatBufferBuilder builder;
         NetActorState actor;
         actor.id = 1;
-        actor.entityType = EntityType::Player;
+        actor.actorType = ActorType::Player;
         actor.playerMode = mode;
         const NetActorState* actors[] = {&actor};
-        NetEntitySnapshot decodedSnapshot;
-        ASSERT_TRUE(deserializeEntitySnapshot(serializeEntitySnapshot(actors, builder), decodedSnapshot));
+        NetActorSnapshot decodedSnapshot;
+        ASSERT_TRUE(deserializeActorSnapshot(serializeActorSnapshot(actors, builder), decodedSnapshot));
         ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
         EXPECT_EQ(decodedSnapshot.actors[0].playerMode, mode);
     }

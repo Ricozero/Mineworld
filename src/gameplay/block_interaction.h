@@ -6,7 +6,7 @@
 
 #include "actor/entity.h"
 
-class VoxelWorld;
+class ChunkMap;
 
 inline constexpr float kBlockReach = 5.0f;
 
@@ -22,5 +22,5 @@ struct BlockHit {
     float distance = 0.0f;
 };
 
-std::optional<BlockHit> selectPlayerBlock(const VoxelWorld& world, const TransformComponent& transform);
-std::optional<glm::ivec3> blockEditTarget(const VoxelWorld& world, const entt::registry& registry, entt::entity player, BlockEditAction action);
+std::optional<BlockHit> selectPlayerBlock(const ChunkMap& chunkMap, const TransformComponent& transform);
+std::optional<glm::ivec3> blockEditTarget(const ChunkMap& chunkMap, const entt::registry& registry, entt::entity player, BlockEditAction action);

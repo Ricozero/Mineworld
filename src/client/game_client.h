@@ -11,9 +11,9 @@
 #include <unordered_set>
 #include <vector>
 
-#include "actor/actor_world.h"
+#include "actor/actor_manager.h"
 #include "actor/system.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "client/client_chunk_manager.h"
 #include "gameplay/chat.h"
 #include "net/net_interface.h"
@@ -66,15 +66,15 @@ private:
     void editBlock(BlockEditAction action);
     void sendPendingMessages();
     void pushMessage(Message message);
-    void replayEntitySnapshots();
+    void applyNextActorSnapshot();
     void rebuildChunkMeshes();
     void renderWorld();
     void updateRemoteInterpolation(float deltaTime);
 
     // World
     WorldClock worldClock_;
-    VoxelWorld voxelWorld_;
-    ActorWorld actorWorld_;
+    ChunkMap chunkMap_;
+    ActorManager actorManager_;
     ClientChunkManager chunkManager_;
     std::vector<std::unique_ptr<System>> systems_;
 
@@ -98,7 +98,7 @@ private:
     std::optional<NetClientInput> lastSentInput_;
 
     // Entity
-    std::deque<NetEntitySnapshot> entitySnapshotBuffer_;
+    std::deque<NetActorSnapshot> actorSnapshotBuffer_;
     double snapshotClock_ = 0.0;
 
     // Message

@@ -1,7 +1,7 @@
 #include "client/client_system.h"
 
+#include "actor/actor_manager.h"
 #include "actor/actor_simulation.h"
-#include "actor/actor_world.h"
 #include "actor/entity.h"
 #include "common/profiler.h"
 #include "render/render_context.h"
@@ -10,14 +10,14 @@ InputSystem::InputSystem(RenderContext* renderContext, uint32_t localSessionId)
     : renderContext_(renderContext), localSessionId_(localSessionId) {
 }
 
-void InputSystem::update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float deltaTime) {
+void InputSystem::update(ChunkMap& chunkMap, ActorManager& actorManager, float deltaTime) {
     MW_PROFILE_SCOPE("Client.Input");
 
     if (!renderContext_) {
         return;
     }
 
-    auto& registry = actorWorld.registry();
+    auto& registry = actorManager.registry();
     auto view = registry.view<SessionComponent, TransformComponent, PlayerComponent, ControllerInputComponent>();
     for (auto entity : view) {
         const auto& session = view.get<SessionComponent>(entity);
@@ -30,10 +30,10 @@ void InputSystem::update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float d
         renderContext_->processInput(transform.rotation, input, player_rules::modelVisible[view.get<PlayerComponent>(entity).mode]);
 
         if (input.jump) {
-            actor_simulation::refreshGrounded(voxelWorld, registry, entity);
+            actor_simulation::refreshGrounded(chunkMap, registry, entity);
         }
         actor_simulation::applyControllerInput(registry, entity, false);
-        actor_simulation::simulatePhysics(voxelWorld, registry, entity, deltaTime);
+        actor_simulation::simulatePhysics(chunkMap, registry, entity, deltaTime);
         break;
     }
 }

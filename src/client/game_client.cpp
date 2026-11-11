@@ -42,7 +42,7 @@ GameClient::GameClient(RenderContext* renderContext, std::string address, uint16
 }
 
 GameClient::GameClient(RenderContext* renderContext, std::unique_ptr<INetClient> netClient)
-    : chunkManager_(voxelWorld_, renderContext != nullptr), renderContext_(renderContext), netClient_(std::move(netClient)) {
+    : chunkManager_(chunkMap_, renderContext != nullptr), renderContext_(renderContext), netClient_(std::move(netClient)) {
 }
 
 GameClient::~GameClient() = default;
@@ -90,16 +90,16 @@ void GameClient::update(float deltaTime) {
     worldClock_.update(deltaTime);
 
     if (state_ == State::Loading) {
-        replayEntitySnapshots();
+        applyNextActorSnapshot();
         rebuildChunkMeshes();
         tryEnterRunning();
         return;
     }
 
-    replayEntitySnapshots();
+    applyNextActorSnapshot();
     updateRemoteInterpolation(deltaTime);
     for (auto& system : systems_) {
-        system->update(voxelWorld_, actorWorld_, deltaTime);
+        system->update(chunkMap_, actorManager_, deltaTime);
     }
     inputSendTimerMs_ += static_cast<double>(deltaTime) * 1000.0;
     if (inputSendTimerMs_ >= kInputSendIntervalMs) {
@@ -190,10 +190,10 @@ void GameClient::onServerPacket(const std::vector<uint8_t>& packet) {
             }
             break;
         }
-        case Payload::EntitySnapshot: {
-            NetEntitySnapshot snapshot;
-            if (deserializeEntitySnapshot(packet, snapshot)) {
-                entitySnapshotBuffer_.push_back(std::move(snapshot));
+        case Payload::ActorSnapshot: {
+            NetActorSnapshot snapshot;
+            if (deserializeActorSnapshot(packet, snapshot)) {
+                actorSnapshotBuffer_.push_back(std::move(snapshot));
             }
             break;
         }
@@ -282,8 +282,8 @@ void GameClient::handleServerHello(const NetServerHello& hello) {
     worldClock_ = WorldClock(hello.worldTime);
     chunkManager_.setCoreChunks(hello.coreChunks);
 
-    entt::entity entity = actorWorld_.createPlayer(hello.actorId, hello.actorName, hello.sessionId, hello.position, hello.playerMode);
-    auto& registry = actorWorld_.registry();
+    entt::entity entity = actorManager_.createPlayer(hello.actorId, hello.actorName, hello.sessionId, hello.position, hello.playerMode);
+    auto& registry = actorManager_.registry();
     if (!registry.valid(entity) || !registry.all_of<TransformComponent>(entity)) {
         logging::error("Failed to create player {} '{}' for session {}", hello.actorId, hello.actorName, hello.sessionId);
         fail("Failed to create local player");
@@ -340,7 +340,7 @@ void GameClient::sendInputToServer() {
         return;
     }
 
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     auto view = registry.view<SessionComponent, TransformComponent, PlayerComponent>();
     for (auto entity : view) {
         const auto& session = view.get<SessionComponent>(entity);
@@ -370,10 +370,10 @@ void GameClient::sendInputToServer() {
 void GameClient::editBlock(BlockEditAction action) {
     if (state_ != State::Running || !netClient_) return;
     if (renderContext_ && !renderContext_->canSelectBlock()) return;
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     for (auto entity : registry.view<SessionComponent, TransformComponent, PlayerComponent>()) {
         if (registry.get<SessionComponent>(entity).sessionId != localSessionId_) continue;
-        const auto target = blockEditTarget(voxelWorld_, registry, entity, action);
+        const auto target = blockEditTarget(chunkMap_, registry, entity, action);
         if (!target) return;
         sendInputToServer();
         inputSendTimerMs_ = 0.0;
@@ -388,14 +388,14 @@ void GameClient::updateBlockInteraction() {
     if (!renderContext_) return;
     renderContext_->setBlockSelection(std::nullopt);
     if (!renderContext_->canSelectBlock()) return;
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     for (auto entity : registry.view<SessionComponent, TransformComponent, PlayerComponent, ControllerInputComponent>()) {
         if (registry.get<SessionComponent>(entity).sessionId != localSessionId_) continue;
         if (!player_rules::canInteractBlocks[registry.get<PlayerComponent>(entity).mode]) break;
         const auto& input = registry.get<ControllerInputComponent>(entity);
         if (input.breakBlock) editBlock(BlockEditAction::Break);
         else if (input.placeBlock) editBlock(BlockEditAction::Place);
-        renderContext_->setBlockSelection(selectPlayerBlock(voxelWorld_, registry.get<TransformComponent>(entity)));
+        renderContext_->setBlockSelection(selectPlayerBlock(chunkMap_, registry.get<TransformComponent>(entity)));
         break;
     }
 }
@@ -469,33 +469,33 @@ void GameClient::sendPendingMessages() {
     }
 }
 
-void GameClient::replayEntitySnapshots() {
-    MW_PROFILE_SCOPE("Client.ReplayEntitySnapshots");
+void GameClient::applyNextActorSnapshot() {
+    MW_PROFILE_SCOPE("Client.ApplyNextActorSnapshot");
 
-    if (entitySnapshotBuffer_.empty()) {
+    if (actorSnapshotBuffer_.empty()) {
         return;
     }
 
-    NetEntitySnapshot snapshot = std::move(entitySnapshotBuffer_.front());
-    entitySnapshotBuffer_.pop_front();
+    NetActorSnapshot snapshot = std::move(actorSnapshotBuffer_.front());
+    actorSnapshotBuffer_.pop_front();
 
-    MW_PROFILE_COUNTER("Client.EntitySnapshotActors", static_cast<int64_t>(snapshot.actors.size()));
-    auto& registry = actorWorld_.registry();
+    MW_PROFILE_COUNTER("Client.ActorSnapshotActors", static_cast<int64_t>(snapshot.actors.size()));
+    auto& registry = actorManager_.registry();
     auto& interpolationStorage = registry.storage<InterpolationComponent>();
     const size_t existingCount = interpolationStorage.size();
     std::vector<bool> seen(existingCount, false);
     for (const auto& actor : snapshot.actors) {
-        auto entity = actorWorld_.getEntity(actor.id);
+        auto entity = actorManager_.getEntity(actor.id);
         if (entity == entt::null) {
-            switch (actor.entityType) {
-                case EntityType::Actor:
-                    entity = actorWorld_.createActor(actor.id, actor.position);
+            switch (actor.actorType) {
+                case ActorType::Actor:
+                    entity = actorManager_.createActor(actor.id, actor.position);
                     break;
-                case EntityType::Player:
-                    entity = actorWorld_.createPlayer(actor.id, actor.name, std::nullopt, actor.position, actor.playerMode);
+                case ActorType::Player:
+                    entity = actorManager_.createPlayer(actor.id, actor.name, std::nullopt, actor.position, actor.playerMode);
                     break;
-                case EntityType::Robot:
-                    entity = actorWorld_.createRobot(actor.id, actor.name, actor.position);
+                case ActorType::Robot:
+                    entity = actorManager_.createRobot(actor.id, actor.name, actor.position);
                     break;
                 default:
                     continue;
@@ -504,9 +504,9 @@ void GameClient::replayEntitySnapshots() {
         if (entity == entt::null) {
             continue;
         }
-        actorWorld_.setName(entity, actor.name);
-        if (actor.entityType == EntityType::Player) {
-            actorWorld_.setPlayerMode(entity, actor.playerMode);
+        actorManager_.setName(entity, actor.name);
+        if (actor.actorType == ActorType::Player) {
+            actorManager_.setPlayerMode(entity, actor.playerMode);
         }
         if (registry.all_of<SessionComponent>(entity)) {
             continue;
@@ -529,7 +529,7 @@ void GameClient::replayEntitySnapshots() {
         if (registry.all_of<SessionComponent>(entity)) continue;
         removed.push_back(entity);
     }
-    for (const auto entity : removed) actorWorld_.destroyEntity(entity);
+    for (const auto entity : removed) actorManager_.destroyEntity(entity);
 }
 
 void GameClient::rebuildChunkMeshes() {
@@ -552,7 +552,7 @@ void GameClient::rebuildChunkMeshes() {
             break;
         }
 
-        buildChunkMesh(voxelWorld_, task->chunkPos, meshScratch_);
+        buildChunkMesh(chunkMap_, task->chunkPos, meshScratch_);
         const ClientChunkManager::MeshTaskResult result = chunkManager_.completeMeshTask(*task, meshScratch_);
         ++attemptedCount;
         if (result == ClientChunkManager::MeshTaskResult::Accepted) {
@@ -585,7 +585,7 @@ void GameClient::renderWorld() {
     }
     MW_PROFILE_SCOPE("Client.Render");
 
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     auto view = registry.view<SessionComponent, TransformComponent, PlayerComponent>();
     for (auto entity : view) {
         const auto& session = view.get<SessionComponent>(entity);
@@ -597,7 +597,7 @@ void GameClient::renderWorld() {
         break;
     }
 
-    renderContext_->render(actorWorld_, chunkManager_, chunkCuller_, worldClock_.time());
+    renderContext_->render(actorManager_, chunkManager_, chunkCuller_, worldClock_.time());
 }
 
 void GameClient::updateRemoteInterpolation(float deltaTime) {
@@ -606,7 +606,7 @@ void GameClient::updateRemoteInterpolation(float deltaTime) {
 
     constexpr double kInterpolationDelay = 0.10;
     const double renderTime = snapshotClock_ - kInterpolationDelay;
-    auto& registry = actorWorld_.registry();
+    auto& registry = actorManager_.registry();
     auto view = registry.view<TransformComponent, InterpolationComponent>(entt::exclude<SessionComponent>);
     double minHeadroomMs = std::numeric_limits<double>::max();
     for (auto entity : view) {

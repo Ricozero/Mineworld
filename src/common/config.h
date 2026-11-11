@@ -133,7 +133,7 @@ struct AppConfig {
     int ticksPerSecond = 20;
     int chunkViewRadiusHorizontal = 2;
     int chunkViewRadiusVertical = 2;
-    float entityViewRadius = 128.0f;
+    float actorViewRadius = 128.0f;
 
     // [world]
     double dayLength = 1200.0;
@@ -167,7 +167,7 @@ struct AppConfig {
         ticksPerSecond = cfg.getInt("server.ticks_per_second", ticksPerSecond);
         chunkViewRadiusHorizontal = cfg.getInt("server.chunk_view_radius_horizontal", chunkViewRadiusHorizontal);
         chunkViewRadiusVertical = cfg.getInt("server.chunk_view_radius_vertical", chunkViewRadiusVertical);
-        entityViewRadius = cfg.getFloat("server.entity_view_radius", entityViewRadius);
+        actorViewRadius = cfg.getFloat("server.actor_view_radius", actorViewRadius);
         dayLength = cfg.getDouble("world.day_length", dayLength);
         startHour = cfg.getDouble("world.start_hour", startHour);
         timeRate = cfg.getDouble("world.time_rate", timeRate);

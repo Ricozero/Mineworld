@@ -8,7 +8,7 @@
 #include "chunk/block.h"
 #include "chunk/chunk.h"
 
-class VoxelWorld {
+class ChunkMap {
 public:
     const Chunk* findChunk(glm::ivec3 chunkPos) const;
 

@@ -1,10 +1,10 @@
 #pragma once
 
-class ActorWorld;
-class VoxelWorld;
+class ActorManager;
+class ChunkMap;
 
 class System {
 public:
     virtual ~System() = default;
-    virtual void update(VoxelWorld& voxelWorld, ActorWorld& actorWorld, float deltaTime) = 0;
+    virtual void update(ChunkMap& chunkMap, ActorManager& actorManager, float deltaTime) = 0;
 };

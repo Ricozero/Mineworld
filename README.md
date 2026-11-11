@@ -134,7 +134,7 @@ bin/mineworld.exe headless-client --integrated-server --port 40001
   - 重发coreChunks
   - 客户端视野，避免cull grid过大
   - lastChunkPos写成哨兵
-- 多世界
+- 多世界：World和WorldManager
 
 ### 网络
 

@@ -8,7 +8,7 @@
 #include "actor/entity.h"
 #include "chunk/block.h"
 #include "chunk/chunk_layout.h"
-#include "chunk/voxel_world.h"
+#include "chunk/chunk_map.h"
 #include "common/config.h"
 #include "common/orientation.h"
 
@@ -37,7 +37,7 @@ bool isFlyingPlayer(entt::registry& registry, entt::entity entity) {
     return player && player_rules::movement[player->mode] == PlayerMovement::Flying;
 }
 
-BlockQueryResult findCollisionBoundary(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider, int axis, float delta, float& boundary) {
+BlockQueryResult findCollisionBoundary(const ChunkMap& chunkMap, const TransformComponent& transform, const BoxColliderComponent& collider, int axis, float delta, float& boundary) {
     const Aabb current = colliderBounds(transform, collider);
     Aabb previous = current;
     previous.min[axis] -= delta;
@@ -52,7 +52,7 @@ BlockQueryResult findCollisionBoundary(const VoxelWorld& voxelWorld, const Trans
         for (int y = minBlock.y; y <= maxBlock.y; ++y) {
             for (int z = minBlock.z; z <= maxBlock.z; ++z) {
                 const glm::ivec3 blockPos(x, y, z);
-                const BlockQueryResult blockResult = voxelWorld.queryBlock(blockPos);
+                const BlockQueryResult blockResult = chunkMap.queryBlock(blockPos);
                 if (blockResult == BlockQueryResult::Unknown) {
                     return BlockQueryResult::Unknown;
                 }
@@ -78,7 +78,7 @@ BlockQueryResult findCollisionBoundary(const VoxelWorld& voxelWorld, const Trans
     return collided ? BlockQueryResult::Solid : BlockQueryResult::Empty;
 }
 
-BlockQueryResult testCollision(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider) {
+BlockQueryResult testCollision(const ChunkMap& chunkMap, const TransformComponent& transform, const BoxColliderComponent& collider) {
     const Aabb bounds = colliderBounds(transform, collider);
     const glm::ivec3 minBlock = ChunkLayout::worldToBlock(bounds.min);
     const glm::ivec3 maxBlock = inclusiveMaxBlock(bounds.max);
@@ -87,7 +87,7 @@ BlockQueryResult testCollision(const VoxelWorld& voxelWorld, const TransformComp
     for (int x = minBlock.x; x <= maxBlock.x; ++x) {
         for (int y = minBlock.y; y <= maxBlock.y; ++y) {
             for (int z = minBlock.z; z <= maxBlock.z; ++z) {
-                const BlockQueryResult result = voxelWorld.queryBlock({x, y, z});
+                const BlockQueryResult result = chunkMap.queryBlock({x, y, z});
                 if (result == BlockQueryResult::Unknown) {
                     return BlockQueryResult::Unknown;
                 }
@@ -100,7 +100,7 @@ BlockQueryResult testCollision(const VoxelWorld& voxelWorld, const TransformComp
     return collided ? BlockQueryResult::Solid : BlockQueryResult::Empty;
 }
 
-bool areChunksLoadedInBounds(const VoxelWorld& voxelWorld, const glm::vec3& min, const glm::vec3& max) {
+bool areChunksLoadedInBounds(const ChunkMap& chunkMap, const glm::vec3& min, const glm::vec3& max) {
     const glm::ivec3 minBlock = ChunkLayout::worldToBlock(min);
     const glm::ivec3 maxBlock = inclusiveMaxBlock(max);
     const glm::ivec3 minChunk = ChunkLayout::blockToChunk(minBlock);
@@ -109,7 +109,7 @@ bool areChunksLoadedInBounds(const VoxelWorld& voxelWorld, const glm::vec3& min,
     for (int x = minChunk.x; x <= maxChunk.x; ++x) {
         for (int y = minChunk.y; y <= maxChunk.y; ++y) {
             for (int z = minChunk.z; z <= maxChunk.z; ++z) {
-                if (voxelWorld.findChunk({x, y, z}) == nullptr) {
+                if (chunkMap.findChunk({x, y, z}) == nullptr) {
                     return false;
                 }
             }
@@ -118,14 +118,14 @@ bool areChunksLoadedInBounds(const VoxelWorld& voxelWorld, const glm::vec3& min,
     return true;
 }
 
-bool areSweptBoxChunksLoaded(const VoxelWorld& voxelWorld, const TransformComponent& transform, const BoxColliderComponent& collider, const glm::vec3& movement) {
+bool areSweptBoxChunksLoaded(const ChunkMap& chunkMap, const TransformComponent& transform, const BoxColliderComponent& collider, const glm::vec3& movement) {
     const Aabb current = colliderBounds(transform, collider);
     Aabb swept{glm::min(current.min, current.min + movement), glm::max(current.max, current.max + movement)};
     swept.min.y -= kGroundProbeDistance;
-    return areChunksLoadedInBounds(voxelWorld, swept.min, swept.max);
+    return areChunksLoadedInBounds(chunkMap, swept.min, swept.max);
 }
 
-bool moveWithCollision(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity, float deltaTime) {
+bool moveWithCollision(const ChunkMap& chunkMap, entt::registry& registry, entt::entity entity, float deltaTime) {
     auto& transform = registry.get<TransformComponent>(entity);
     auto& physics = registry.get<PhysicsComponent>(entity);
     const auto& collider = registry.get<BoxColliderComponent>(entity);
@@ -142,7 +142,7 @@ bool moveWithCollision(const VoxelWorld& voxelWorld, entt::registry& registry, e
 
         transform.position[axis] += delta;
         float boundary = 0.0f;
-        const BlockQueryResult result = findCollisionBoundary(voxelWorld, transform, collider, axis, delta, boundary);
+        const BlockQueryResult result = findCollisionBoundary(chunkMap, transform, collider, axis, delta, boundary);
         if (result == BlockQueryResult::Unknown) {
             return false;
         }
@@ -164,7 +164,7 @@ bool moveWithCollision(const VoxelWorld& voxelWorld, entt::registry& registry, e
     if (!physics.isGrounded) {
         TransformComponent probe = transform;
         probe.position.y -= kGroundProbeDistance;
-        const BlockQueryResult result = testCollision(voxelWorld, probe, collider);
+        const BlockQueryResult result = testCollision(chunkMap, probe, collider);
         if (result == BlockQueryResult::Unknown) {
             return false;
         }
@@ -229,7 +229,7 @@ void applyControllerInput(entt::registry& registry, entt::entity entity, bool co
     }
 }
 
-void refreshGrounded(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity) {
+void refreshGrounded(const ChunkMap& chunkMap, entt::registry& registry, entt::entity entity) {
     if (!registry.all_of<TransformComponent, PhysicsComponent, BoxColliderComponent>(entity)) {
         return;
     }
@@ -240,13 +240,13 @@ void refreshGrounded(const VoxelWorld& voxelWorld, entt::registry& registry, ent
 
     TransformComponent probe = registry.get<TransformComponent>(entity);
     probe.position.y -= kGroundProbeDistance;
-    const BlockQueryResult result = testCollision(voxelWorld, probe, registry.get<BoxColliderComponent>(entity));
+    const BlockQueryResult result = testCollision(chunkMap, probe, registry.get<BoxColliderComponent>(entity));
     if (result != BlockQueryResult::Unknown) {
         physics.isGrounded = result == BlockQueryResult::Solid;
     }
 }
 
-void simulatePhysics(const VoxelWorld& voxelWorld, entt::registry& registry, entt::entity entity, float deltaTime) {
+void simulatePhysics(const ChunkMap& chunkMap, entt::registry& registry, entt::entity entity, float deltaTime) {
     if (!registry.all_of<TransformComponent, PhysicsComponent>(entity)) {
         return;
     }
@@ -265,8 +265,8 @@ void simulatePhysics(const VoxelWorld& voxelWorld, entt::registry& registry, ent
     const glm::vec3 movement = physics.velocity * deltaTime;
     if (registry.all_of<BoxColliderComponent>(entity)) {
         const auto& collider = registry.get<BoxColliderComponent>(entity);
-        if (!areSweptBoxChunksLoaded(voxelWorld, transform, collider, movement) ||
-            !moveWithCollision(voxelWorld, registry, entity, deltaTime)) {
+        if (!areSweptBoxChunksLoaded(chunkMap, transform, collider, movement) ||
+            !moveWithCollision(chunkMap, registry, entity, deltaTime)) {
             transform.position = initialPosition;
             physics.velocity = glm::vec3(0.0f);
             physics.acceleration = glm::vec3(0.0f);

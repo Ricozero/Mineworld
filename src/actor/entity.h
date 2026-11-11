@@ -7,7 +7,7 @@
 
 #include "actor/player_mode.h"
 
-enum class EntityType : uint8_t {
+enum class ActorType : uint8_t {
     Actor,
     Player,
     Robot,

@@ -9,7 +9,7 @@
 
 #include "actor/entity.h"
 
-class ActorWorld {
+class ActorManager {
 public:
     entt::registry& registry() { return registry_; }
     const entt::registry& registry() const { return registry_; }

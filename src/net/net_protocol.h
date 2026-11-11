@@ -51,11 +51,11 @@ struct NetActorState {
     glm::vec3 velocity{0.0f};
     float yaw = 0.0f;
     float pitch = 0.0f;
-    EntityType entityType = EntityType::Actor;
+    ActorType actorType = ActorType::Actor;
     PlayerMode playerMode = PlayerMode::Survival;
 };
 
-struct NetEntitySnapshot {
+struct NetActorSnapshot {
     std::vector<NetActorState> actors;
 };
 
@@ -100,8 +100,8 @@ bool deserializeWorldTime(std::span<const uint8_t> bytes, WorldTime& outTime);
 std::vector<uint8_t> serializeClientInput(const NetClientInput& input);
 bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outInput);
 
-std::vector<uint8_t> serializeEntitySnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder);
-bool deserializeEntitySnapshot(std::span<const uint8_t> bytes, NetEntitySnapshot& outSnapshot);
+std::vector<uint8_t> serializeActorSnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder);
+bool deserializeActorSnapshot(std::span<const uint8_t> bytes, NetActorSnapshot& outSnapshot);
 
 std::vector<uint8_t> serializeChunkUpsertBatch(std::span<const NetChunkUpsert> chunks, flatbuffers::FlatBufferBuilder& builder);
 bool deserializeChunkUpsertBatch(std::span<const uint8_t> bytes, std::vector<NetDecodedChunkUpsert>& outChunks);

@@ -25,7 +25,7 @@
 
 class ClientChunkManager;
 class ChunkCuller;
-class ActorWorld;
+class ActorManager;
 struct Frustum;
 struct ImDrawData;
 struct ImGuiContext;
@@ -63,7 +63,7 @@ public:
     void appendConsoleLine(std::string text, bool success = true);
     void setGameActive(bool active) { gameActive_ = active; }
     void setCamera(const TransformComponent& transform, entt::entity localPlayer, bool modelVisible);
-    void render(const ActorWorld& actorWorld, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const WorldTime& time);
+    void render(const ActorManager& actorManager, ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const WorldTime& time);
     bool canSelectBlock() const { return mouseCaptured_ && !console_.open && !inGameMenuOpen_; }
     void setBlockSelection(std::optional<BlockHit> selection) { blockSelection_ = selection; }
     void resetInGameState();
@@ -91,8 +91,8 @@ private:
     // Per-frame render helpers
     void setLightingUniforms();
     void renderSky(const world_lighting::Lighting& lighting, const float* view, const float* projection);
-    void renderWorld(const ActorWorld& actorWorld, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum);
-    void renderEntityNames(const ActorWorld& actorWorld, const float* viewProjection);
+    void renderWorld(const ActorManager& actorManager, const ClientChunkManager& chunkManager, ChunkCuller& chunkCuller, const Frustum& frustum);
+    void renderActorNames(const ActorManager& actorManager, const float* viewProjection);
     void renderProfilerOverlay();
     void renderCursorOverlay();
     void renderInGameMenu();
@@ -115,7 +115,7 @@ private:
     int windowWidth_ = 1280;
     int windowHeight_ = 720;
     Handle<ShaderProgramRes> colorShader_;
-    Handle<ShaderProgramRes> entityShader_;
+    Handle<ShaderProgramRes> actorShader_;
     Handle<ShaderProgramRes> chunkShader_;
     std::array<uint16_t, 4> lightingUniforms_{0xffff, 0xffff, 0xffff, 0xffff};
     world_lighting::Lighting lighting_ = world_lighting::evaluate(0);
@@ -128,7 +128,7 @@ private:
     float cameraYaw_ = -90.0f;
     float cameraPitch_ = -12.0f;
     CameraViewMode cameraViewMode_ = CameraViewMode::FirstPerson;
-    entt::entity hiddenEntity_ = entt::null;
+    entt::entity hiddenActor_ = entt::null;
 
     // Mouse & input state
     double lastMouseX_ = 0.0;
