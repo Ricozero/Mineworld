@@ -20,6 +20,9 @@
 #include "net_protocol_generated.h"
 #include "world/world_clock.h"
 
+inline constexpr size_t kMaxActorUpsertsPerBatch = 128;
+inline constexpr size_t kMaxActorRemovesPerBatch = 1024;
+
 inline constexpr size_t kMaxChunkBatchBytes = 32 * 1024;
 inline constexpr size_t kMaxChunkUpsertsPerBatch = 64;
 inline constexpr size_t kMaxChunkUnloadsPerBatch = 256;
@@ -53,10 +56,15 @@ struct NetActorState {
     float pitch = 0.0f;
     ActorType actorType = ActorType::Actor;
     PlayerMode playerMode = PlayerMode::Survival;
+    uint64_t version = 1;
 };
 
-struct NetActorSnapshot {
+struct NetActorUpsertBatch {
     std::vector<NetActorState> actors;
+};
+
+struct NetActorRemoveBatch {
+    std::vector<ActorId> actorIds;
 };
 
 struct NetChunkUpsert {
@@ -100,8 +108,11 @@ bool deserializeWorldTime(std::span<const uint8_t> bytes, WorldTime& outTime);
 std::vector<uint8_t> serializeClientInput(const NetClientInput& input);
 bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outInput);
 
-std::vector<uint8_t> serializeActorSnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder);
-bool deserializeActorSnapshot(std::span<const uint8_t> bytes, NetActorSnapshot& outSnapshot);
+std::vector<uint8_t> serializeActorUpsertBatch(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder);
+bool deserializeActorUpsertBatch(std::span<const uint8_t> bytes, NetActorUpsertBatch& outBatch);
+
+std::vector<uint8_t> serializeActorRemoveBatch(std::span<const ActorId> actorIds, flatbuffers::FlatBufferBuilder& builder);
+bool deserializeActorRemoveBatch(std::span<const uint8_t> bytes, NetActorRemoveBatch& outBatch);
 
 std::vector<uint8_t> serializeChunkUpsertBatch(std::span<const NetChunkUpsert> chunks, flatbuffers::FlatBufferBuilder& builder);
 bool deserializeChunkUpsertBatch(std::span<const uint8_t> bytes, std::vector<NetDecodedChunkUpsert>& outChunks);

@@ -21,6 +21,7 @@ namespace {
 constexpr float kConnectionTimeoutSeconds = 10.0f;
 constexpr double kKeepAliveIntervalSeconds = 1.0;
 constexpr double kInputSendIntervalMs = 50.0;
+constexpr double kInterpolationDelay = 0.10;
 constexpr size_t kMaxChunkMeshRebuildsPerFrame = 1024;
 constexpr double kMaxChunkMeshRebuildTimePerFrame = 8.0;
 constexpr size_t kMaxPendingMessagePackets = 64;
@@ -59,6 +60,7 @@ void GameClient::update(float deltaTime) {
     }
 
     secondsSincePacket_ += deltaTime;
+    actorUpdateClock_ += deltaTime;
     pumpNetwork();
     processNetworkEvents();
     if (state_ == State::Failed) {
@@ -90,14 +92,12 @@ void GameClient::update(float deltaTime) {
     worldClock_.update(deltaTime);
 
     if (state_ == State::Loading) {
-        applyNextActorSnapshot();
         rebuildChunkMeshes();
         tryEnterRunning();
         return;
     }
 
-    applyNextActorSnapshot();
-    updateRemoteInterpolation(deltaTime);
+    updateRemoteInterpolation();
     for (auto& system : systems_) {
         system->update(chunkMap_, actorManager_, deltaTime);
     }
@@ -190,11 +190,22 @@ void GameClient::onServerPacket(const std::vector<uint8_t>& packet) {
             }
             break;
         }
-        case Payload::ActorSnapshot: {
-            NetActorSnapshot snapshot;
-            if (deserializeActorSnapshot(packet, snapshot)) {
-                actorSnapshotBuffer_.push_back(std::move(snapshot));
+        case Payload::ActorUpsertBatch: {
+            NetActorUpsertBatch batch;
+            if (!deserializeActorUpsertBatch(packet, batch)) {
+                fail("Invalid actor upsert batch");
+                break;
             }
+            applyActorUpserts(batch);
+            break;
+        }
+        case Payload::ActorRemoveBatch: {
+            NetActorRemoveBatch batch;
+            if (!deserializeActorRemoveBatch(packet, batch)) {
+                fail("Invalid actor remove batch");
+                break;
+            }
+            applyActorRemoves(batch);
             break;
         }
         case Payload::ChunkUpsertBatch: {
@@ -469,67 +480,60 @@ void GameClient::sendPendingMessages() {
     }
 }
 
-void GameClient::applyNextActorSnapshot() {
-    MW_PROFILE_SCOPE("Client.ApplyNextActorSnapshot");
-
-    if (actorSnapshotBuffer_.empty()) {
-        return;
-    }
-
-    NetActorSnapshot snapshot = std::move(actorSnapshotBuffer_.front());
-    actorSnapshotBuffer_.pop_front();
-
-    MW_PROFILE_COUNTER("Client.ActorSnapshotActors", static_cast<int64_t>(snapshot.actors.size()));
+void GameClient::applyActorUpserts(const NetActorUpsertBatch& batch) {
     auto& registry = actorManager_.registry();
-    auto& interpolationStorage = registry.storage<InterpolationComponent>();
-    const size_t existingCount = interpolationStorage.size();
-    std::vector<bool> seen(existingCount, false);
-    for (const auto& actor : snapshot.actors) {
+    for (const auto& actor : batch.actors) {
         auto entity = actorManager_.getEntity(actor.id);
-        if (entity == entt::null) {
-            switch (actor.actorType) {
-                case ActorType::Actor:
-                    entity = actorManager_.createActor(actor.id, actor.position);
-                    break;
-                case ActorType::Player:
-                    entity = actorManager_.createPlayer(actor.id, actor.name, std::nullopt, actor.position, actor.playerMode);
-                    break;
-                case ActorType::Robot:
-                    entity = actorManager_.createRobot(actor.id, actor.name, actor.position);
-                    break;
-                default:
-                    continue;
+        if (entity != entt::null) {
+            if (registry.get<ActorComponent>(entity).version >= actor.version) continue;
+            ActorType currentType = ActorType::Actor;
+            if (registry.all_of<PlayerComponent>(entity)) currentType = ActorType::Player;
+            else if (registry.all_of<RobotComponent>(entity)) currentType = ActorType::Robot;
+            if (currentType != actor.actorType && !registry.all_of<SessionComponent>(entity)) {
+                actorManager_.destroyEntity(entity);
+                entity = entt::null;
             }
         }
         if (entity == entt::null) {
-            continue;
+            switch (actor.actorType) {
+                case ActorType::Actor: entity = actorManager_.createActor(actor.id, actor.position); break;
+                case ActorType::Player: entity = actorManager_.createPlayer(actor.id, actor.name, std::nullopt, actor.position, actor.playerMode); break;
+                case ActorType::Robot: entity = actorManager_.createRobot(actor.id, actor.name, actor.position); break;
+                default: continue;
+            }
         }
+        if (entity == entt::null) continue;
+        registry.get<ActorComponent>(entity).version = actor.version;
         actorManager_.setName(entity, actor.name);
-        if (actor.actorType == ActorType::Player) {
-            actorManager_.setPlayerMode(entity, actor.playerMode);
-        }
-        if (registry.all_of<SessionComponent>(entity)) {
-            continue;
-        }
-        auto& interpolation = registry.get_or_emplace<InterpolationComponent>(entity);
-        const size_t index = interpolationStorage.index(entity);
-        if (index < existingCount) {
-            seen[index] = true;
-        }
-        interpolation.samples.push_back(InterpolationSample{actor.position, glm::vec3(actor.pitch, actor.yaw, 0.0f), actor.velocity, snapshotClock_});
-        constexpr size_t kMaxSamples = 8;
-        while (interpolation.samples.size() > kMaxSamples) {
-            interpolation.samples.pop_front();
-        }
-    }
-    std::vector<entt::entity> removed;
-    for (size_t index = 0; index < existingCount; ++index) {
-        if (seen[index]) continue;
-        const auto entity = interpolationStorage[index];
+        if (actor.actorType == ActorType::Player) actorManager_.setPlayerMode(entity, actor.playerMode);
         if (registry.all_of<SessionComponent>(entity)) continue;
-        removed.push_back(entity);
+
+        auto& samples = registry.get_or_emplace<InterpolationComponent>(entity).samples;
+        if (!samples.empty() && actorUpdateClock_ - samples.back().time > 2.0 * kInterpolationDelay) {
+            const auto& transform = registry.get<TransformComponent>(entity);
+            const auto* physics = registry.try_get<PhysicsComponent>(entity);
+            samples.clear();
+            samples.push_back({transform.position, transform.rotation, physics ? physics->velocity : glm::vec3(0.0f), actorUpdateClock_ - kInterpolationDelay});
+        }
+        const InterpolationSample sample{actor.position, glm::vec3(actor.pitch, actor.yaw, 0.0f), actor.velocity, actorUpdateClock_};
+        if (!samples.empty() && samples.back().time == sample.time) {
+            samples.back() = sample;
+        } else {
+            samples.push_back(sample);
+        }
+        constexpr size_t kMaxSamples = 8;
+        while (samples.size() > kMaxSamples) samples.pop_front();
     }
-    for (const auto entity : removed) actorManager_.destroyEntity(entity);
+    MW_PROFILE_COUNTER("Client.ActorUpsertsApplied", static_cast<int64_t>(batch.actors.size()));
+}
+
+void GameClient::applyActorRemoves(const NetActorRemoveBatch& batch) {
+    auto& registry = actorManager_.registry();
+    for (const auto id : batch.actorIds) {
+        const auto entity = actorManager_.getEntity(id);
+        if (entity != entt::null && !registry.all_of<SessionComponent>(entity)) actorManager_.destroyEntity(entity);
+    }
+    MW_PROFILE_COUNTER("Client.ActorRemovesApplied", static_cast<int64_t>(batch.actorIds.size()));
 }
 
 void GameClient::rebuildChunkMeshes() {
@@ -600,12 +604,9 @@ void GameClient::renderWorld() {
     renderContext_->render(actorManager_, chunkManager_, chunkCuller_, worldClock_.time());
 }
 
-void GameClient::updateRemoteInterpolation(float deltaTime) {
+void GameClient::updateRemoteInterpolation() {
     MW_PROFILE_SCOPE("Client.RemoteInterpolation");
-    snapshotClock_ += deltaTime;
-
-    constexpr double kInterpolationDelay = 0.10;
-    const double renderTime = snapshotClock_ - kInterpolationDelay;
+    const double renderTime = actorUpdateClock_ - kInterpolationDelay;
     auto& registry = actorManager_.registry();
     auto view = registry.view<TransformComponent, InterpolationComponent>(entt::exclude<SessionComponent>);
     double minHeadroomMs = std::numeric_limits<double>::max();
@@ -627,6 +628,7 @@ void GameClient::updateRemoteInterpolation(float deltaTime) {
             const auto& sample = samples.front();
             transform.position = sample.position;
             transform.rotation = sample.rotation;
+            if (auto* physics = registry.try_get<PhysicsComponent>(entity)) physics->velocity = sample.velocity;
             continue;
         }
 

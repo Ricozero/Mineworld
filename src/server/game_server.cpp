@@ -17,7 +17,6 @@
 #include "common/config.h"
 #include "common/log.h"
 #include "common/profiler.h"
-#include "common/text.h"
 #include "net/net_kcp.h"
 #include "server/server_system.h"
 
@@ -167,7 +166,7 @@ void GameServer::update(float deltaTime) {
     }
     updateChunks();
 
-    actorReplication_.collectSnapshot();
+    actorReplication_.collectStates();
     size_t pendingChunkUpdateCount = 0;
     std::vector<uint8_t> worldTimePacket;
     for (auto& [sessionId, session] : sessions_) {
@@ -180,7 +179,7 @@ void GameServer::update(float deltaTime) {
             sendPacket(sessionId, worldTimePacket);
             session.worldTimeSyncTimer = std::fmod(session.worldTimeSyncTimer, kWorldTimeSyncIntervalSeconds);
         }
-        sendActorSnapshot(session, deltaTime);
+        sendActorUpdates(session, deltaTime);
         sendBlockUpdates(session);
         sendChunkUpdates(session);
         pendingChunkUpdateCount += session.pendingChunkUpdates.size();
@@ -311,20 +310,30 @@ void GameServer::releaseRobotChunkDemand(glm::ivec3 lastChunkPos, ServerChunkMan
     });
 }
 
-void GameServer::sendActorSnapshot(Session& session, float deltaTime) {
+void GameServer::sendActorUpdates(Session& session, float deltaTime) {
     const float interval = 1.0f / static_cast<float>(AppConfig::instance().ticksPerSecond);
-    session.actorSnapshotTimer += deltaTime;
-    if (session.actorSnapshotTimer < interval) return;
-
-    session.actorSnapshotTimer -= interval;
-    std::vector<const NetActorState*> snapshotActors;
+    session.actorUpdateTimer += deltaTime;
+    if (session.actorUpdateTimer < interval) return;
+    session.actorUpdateTimer = std::fmod(session.actorUpdateTimer, interval);
     const auto* transform = actorManager_.registry().try_get<TransformComponent>(session.actorEntity);
-    if (transform) {
-        actorReplication_.selectSnapshot(transform->position, AppConfig::instance().actorViewRadius, snapshotActors);
+    if (!transform) return;
+
+    std::vector<const NetActorState*> upserts;
+    std::vector<ActorId> removes;
+    actorReplication_.buildUpdates(transform->position, AppConfig::instance().actorViewRadius, session.visibleActors, upserts, removes);
+    for (size_t begin = 0; begin < removes.size(); begin += kMaxActorRemovesPerBatch) {
+        const auto batch = std::span(removes).subspan(begin, std::min(kMaxActorRemovesPerBatch, removes.size() - begin));
+        const auto payload = serializeActorRemoveBatch(batch, session.actorUpdateBuilder);
+        if (!sendPacket(session.sessionId, payload)) return;
+        for (const auto id : batch) session.visibleActors.erase(id);
+        MW_PROFILE_COUNTER("Server.ActorRemovesOut", static_cast<int64_t>(batch.size()));
     }
-    const auto payload = serializeActorSnapshot(snapshotActors, session.actorSnapshotBuilder);
-    if (sendPacket(session.sessionId, payload)) {
-        MW_PROFILE_COUNTER("Server.ActorSnapshotsOut", 1);
+    for (size_t begin = 0; begin < upserts.size(); begin += kMaxActorUpsertsPerBatch) {
+        const auto batch = std::span(upserts).subspan(begin, std::min(kMaxActorUpsertsPerBatch, upserts.size() - begin));
+        const auto payload = serializeActorUpsertBatch(batch, session.actorUpdateBuilder);
+        if (!sendPacket(session.sessionId, payload)) return;
+        for (const auto* state : batch) session.visibleActors[state->id] = state->version;
+        MW_PROFILE_COUNTER("Server.ActorUpsertsOut", static_cast<int64_t>(batch.size()));
     }
 }
 
@@ -664,7 +673,7 @@ bool GameServer::onClientHello(uint32_t sessionId) {
     const float spawnYaw = kSpawnYaw;
     const float spawnPitch = kSpawnPitch;
 
-    const ActorId actorId = actorReplication_.allocateId();
+    const ActorId actorId = actorManager_.allocateId();
     std::string actorName = "Player" + std::to_string(actorId);
     const entt::entity entity = actorManager_.createPlayer(actorId, actorName, sessionId, spawnPos, PlayerMode::Survival);
     session.actorEntity = entity;
@@ -822,53 +831,33 @@ CommandResponse GameServer::onCommandRequest(std::optional<uint32_t> sessionId, 
             return result(true, "Time scale: " + std::to_string(worldClock_.time().rate));
         }
         case CommandOperation::CreateRobot: {
-            const std::string robotName = command.arguments.empty() ? "" : std::get<std::string>(command.arguments[0]);
-            if (!isValidName(robotName)) return result(false, "Name must be single-line UTF-8, at most " + std::to_string(kMaxNameCharacters) + " characters.");
-            glm::vec3 position{0};
-            if (command.arguments.size() == 2) {
-                position = std::get<glm::vec3>(command.arguments[1]);
-            } else {
-                const auto* transform = registry.try_get<TransformComponent>(playerEntity);
-                if (!transform) return result(false, "Console commands require an explicit position. Use /help create_robot.");
-                position = transform->position;
-            }
+            const auto count = std::get<int64_t>(command.arguments[0]);
+            if (count <= 0) return result(false, "Parameter 'n' must be positive.");
+            const auto* transform = registry.try_get<TransformComponent>(playerEntity);
+            const glm::vec3 position = transform ? transform->position : glm::vec3(0.0f);
             if (!glm::all(glm::greaterThanEqual(position, glm::vec3(ChunkLayout::kWorldMin))) ||
                 !glm::all(glm::lessThan(position, glm::vec3(ChunkLayout::kWorldMax)))) {
                 return result(false, "Position is outside the world.");
             }
-            const auto id = actorReplication_.allocateId();
-            const auto name = robotName.empty() ? "Robot" + std::to_string(id) : robotName;
-            if (actorManager_.createRobot(id, name, position) == entt::null) return result(false, "Failed to create robot.");
-            return result(true, "Created robot " + std::to_string(id) + " '" + name + "'.");
+            for (int64_t created = 0; created < count; ++created) {
+                const auto id = actorManager_.allocateId();
+                if (actorManager_.createRobot(id, "Robot" + std::to_string(id), position) == entt::null) {
+                    return result(false, "Created " + std::to_string(created) + " robots; failed to create the next robot.");
+                }
+            }
+            return result(true, "Created " + std::to_string(count) + " robots.");
         }
         case CommandOperation::DestroyRobot: {
-            entt::entity entity = entt::null;
-            if (!command.arguments.empty()) {
-                if (const auto* id = std::get_if<int64_t>(&command.arguments[0])) {
-                    if (*id <= 0) return result(false, "Parameter 'id' must be positive.");
-                    entity = actorManager_.getEntity(static_cast<ActorId>(*id));
-                } else {
-                    const auto& name = std::get<std::string>(command.arguments[0]);
-                    if (!isValidName(name)) return result(false, "Name must be single-line UTF-8, at most " + std::to_string(kMaxNameCharacters) + " characters.");
-                    for (const auto id : actorManager_.findActorsByName(name)) {
-                        const auto candidate = actorManager_.getEntity(id);
-                        if (registry.all_of<RobotComponent>(candidate)) {
-                            entity = candidate;
-                            break;
-                        }
-                    }
-                }
-            } else {
-                auto robots = registry.view<RobotComponent>();
-                if (robots.begin() != robots.end()) entity = *robots.begin();
+            const auto count = std::get<int64_t>(command.arguments[0]);
+            if (count <= 0) return result(false, "Parameter 'n' must be positive.");
+            std::vector<entt::entity> robots;
+            for (const auto [entity] : registry.storage<entt::entity>().each()) {
+                if (!registry.all_of<RobotComponent>(entity)) continue;
+                robots.push_back(entity);
+                if (robots.size() == static_cast<uint64_t>(count)) break;
             }
-            if (!registry.valid(entity)) return result(false, "Robot not found.");
-            if (!registry.all_of<RobotComponent>(entity)) return result(false, "Target is not a robot.");
-            const ActorId id = registry.get<ActorComponent>(entity).id;
-            const auto* name = registry.try_get<NameComponent>(entity);
-            const std::string actorName = name ? name->name : std::string{};
-            if (!actorManager_.destroyActor(id)) return result(false, "Failed to destroy robot.");
-            return result(true, "Destroyed robot " + std::to_string(id) + " '" + actorName + "'.");
+            for (const auto entity : robots) actorManager_.destroyEntity(entity);
+            return result(true, "Destroyed " + std::to_string(robots.size()) + " robots.");
         }
         default: return result(false, "Unknown command operation.");
     }

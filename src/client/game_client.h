@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_set>
+#include <variant>
 #include <vector>
 
 #include "actor/actor_manager.h"
@@ -66,10 +67,11 @@ private:
     void editBlock(BlockEditAction action);
     void sendPendingMessages();
     void pushMessage(Message message);
-    void applyNextActorSnapshot();
+    void applyActorUpserts(const NetActorUpsertBatch& batch);
+    void applyActorRemoves(const NetActorRemoveBatch& batch);
     void rebuildChunkMeshes();
     void renderWorld();
-    void updateRemoteInterpolation(float deltaTime);
+    void updateRemoteInterpolation();
 
     // World
     WorldClock worldClock_;
@@ -96,10 +98,7 @@ private:
     bool disconnectSent_ = false;
     double inputSendTimerMs_ = 0.0;
     std::optional<NetClientInput> lastSentInput_;
-
-    // Entity
-    std::deque<NetActorSnapshot> actorSnapshotBuffer_;
-    double snapshotClock_ = 0.0;
+    double actorUpdateClock_ = 0.0;
 
     // Message
     std::deque<std::vector<uint8_t>> pendingMessagePackets_;

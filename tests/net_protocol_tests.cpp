@@ -107,40 +107,41 @@ TEST(InputProtocolTest, AllStateFieldsRoundTrip) {
     EXPECT_EQ(decoded.playerMode, input.playerMode);
 }
 
-TEST(ActorProtocolTest, EmptySnapshotRoundTrip) {
+TEST(ActorProtocolTest, EmptyBatchesAreNotMessages) {
     flatbuffers::FlatBufferBuilder builder;
-    NetActorSnapshot decoded{{{42, "old"}}};
-    ASSERT_TRUE(deserializeActorSnapshot(serializeActorSnapshot({}, builder), decoded));
-    EXPECT_TRUE(decoded.actors.empty());
+    EXPECT_TRUE(serializeActorUpsertBatch({}, builder).empty());
+    EXPECT_TRUE(serializeActorRemoveBatch({}, builder).empty());
 }
 
 TEST(ActorProtocolTest, IdNamesAndHelloRoundTrip) {
     flatbuffers::FlatBufferBuilder builder;
-    NetActorSnapshot snapshot{{{1, ""}, {2, "同名"}, {3, "同名"}}};
+    NetActorUpsertBatch snapshot{{{1, ""}, {2, "同名"}, {3, "同名"}}};
     snapshot.actors[0].actorType = ActorType::Robot;
     snapshot.actors[0].velocity = {1.0f, 2.0f, 3.0f};
+    snapshot.actors[0].version = 19;
     std::vector<const NetActorState*> actors;
     for (const auto& actor : snapshot.actors) {
         actors.push_back(&actor);
     }
-    const auto bytes = serializeActorSnapshot(actors, builder);
+    const auto bytes = serializeActorUpsertBatch(actors, builder);
     ASSERT_FALSE(bytes.empty());
-    const auto* wire = mineworld::net::GetNetMessage(bytes.data())->payload_as_ActorSnapshot();
+    const auto* wire = mineworld::net::GetNetMessage(bytes.data())->payload_as_ActorUpsertBatch();
     ASSERT_NE(wire, nullptr);
     EXPECT_EQ(wire->actors()->Get(0)->name(), nullptr);
-    NetActorSnapshot decoded;
-    ASSERT_TRUE(deserializeActorSnapshot(bytes, decoded));
+    NetActorUpsertBatch decoded;
+    ASSERT_TRUE(deserializeActorUpsertBatch(bytes, decoded));
     ASSERT_EQ(decoded.actors.size(), 3u);
     EXPECT_EQ(decoded.actors[0].id, 1u);
+    EXPECT_EQ(decoded.actors[0].version, 19u);
     EXPECT_TRUE(decoded.actors[0].name.empty());
     EXPECT_EQ(decoded.actors[1].name, "同名");
     EXPECT_EQ(decoded.actors[2].name, "同名");
     EXPECT_EQ(decoded.actors[0].velocity, glm::vec3(1.0f, 2.0f, 3.0f));
     snapshot.actors[2].id = 2;
-    EXPECT_TRUE(deserializeActorSnapshot(serializeActorSnapshot(actors, builder), decoded));
+    EXPECT_TRUE(deserializeActorUpsertBatch(serializeActorUpsertBatch(actors, builder), decoded));
     EXPECT_EQ(decoded.actors[2].id, 2u);
     snapshot.actors[0].id = 0;
-    EXPECT_TRUE(serializeActorSnapshot(actors, builder).empty());
+    EXPECT_TRUE(serializeActorUpsertBatch(actors, builder).empty());
     NetServerHello hello;
     hello.sessionId = 7;
     hello.actorId = std::numeric_limits<ActorId>::max();
@@ -165,8 +166,8 @@ TEST(NameProtocolTest, RoundTripsMaximumUnicodeNames) {
         flatbuffers::FlatBufferBuilder builder;
         const NetActorState actor{1, name};
         const NetActorState* actors[] = {&actor};
-        NetActorSnapshot decodedSnapshot;
-        ASSERT_TRUE(deserializeActorSnapshot(serializeActorSnapshot(actors, builder), decodedSnapshot));
+        NetActorUpsertBatch decodedSnapshot;
+        ASSERT_TRUE(deserializeActorUpsertBatch(serializeActorUpsertBatch(actors, builder), decodedSnapshot));
         ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
         EXPECT_EQ(decodedSnapshot.actors.front().name, name);
 
@@ -187,7 +188,7 @@ TEST(NameProtocolTest, RejectsInvalidNamesOnBothSides) {
         flatbuffers::FlatBufferBuilder builder;
         const NetActorState actor{1, name};
         const NetActorState* actors[] = {&actor};
-        EXPECT_TRUE(serializeActorSnapshot(actors, builder).empty());
+        EXPECT_TRUE(serializeActorUpsertBatch(actors, builder).empty());
         EXPECT_TRUE(serializeChatMessage({name, "hello"}).empty());
 
         builder.Clear();
@@ -199,11 +200,11 @@ TEST(NameProtocolTest, RejectsInvalidNamesOnBothSides) {
         EXPECT_EQ(decodedHello.actorName, "unchanged");
 
         builder.Clear();
-        const auto wireActor = mineworld::net::CreateActorState(builder, 1, builder.CreateString(name));
-        const auto wireSnapshot = mineworld::net::CreateActorSnapshot(builder, builder.CreateVector(&wireActor, 1));
-        mineworld::net::FinishNetMessageBuffer(builder, mineworld::net::CreateNetMessage(builder, Payload::ActorSnapshot, wireSnapshot.Union()));
-        NetActorSnapshot decodedSnapshot{{{42, "unchanged"}}};
-        EXPECT_FALSE(deserializeActorSnapshot({builder.GetBufferPointer(), builder.GetSize()}, decodedSnapshot));
+        const auto wireActor = mineworld::net::CreateActorState(builder, 1, builder.CreateString(name), nullptr, nullptr, 0, 0, 0, 0, 1);
+        const auto wireSnapshot = mineworld::net::CreateActorUpsertBatch(builder, builder.CreateVector(&wireActor, 1));
+        mineworld::net::FinishNetMessageBuffer(builder, mineworld::net::CreateNetMessage(builder, Payload::ActorUpsertBatch, wireSnapshot.Union()));
+        NetActorUpsertBatch decodedSnapshot{{{42, "unchanged"}}};
+        EXPECT_FALSE(deserializeActorUpsertBatch({builder.GetBufferPointer(), builder.GetSize()}, decodedSnapshot));
         ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
         EXPECT_EQ(decodedSnapshot.actors.front().id, 42u);
         EXPECT_EQ(decodedSnapshot.actors.front().name, "unchanged");
@@ -293,12 +294,14 @@ TEST(CommandProtocolTest, ResponseSuccessMessageAndTypedRequestRoundTrip) {
         EXPECT_EQ(response.success, success);
         EXPECT_EQ(response.message, "Result\nMore detail");
     }
-    auto parsed = parseCommandLine("create_robot name 1 2 3");
+    auto parsed = parseCommandLine("create_robot 260");
     ASSERT_TRUE(parsed.command);
     CommandRequest request;
     ASSERT_TRUE(deserializeCommandRequest(serializeCommandRequest(*parsed.command), request));
     EXPECT_TRUE(validateCommand(request).empty());
-    EXPECT_EQ(std::get<glm::vec3>(request.arguments[1]), glm::vec3(1, 2, 3));
+    EXPECT_EQ(request.operation, CommandOperation::CreateRobot);
+    ASSERT_EQ(request.arguments.size(), 1u);
+    EXPECT_EQ(std::get<int64_t>(request.arguments[0]), 260);
 }
 
 TEST(BlockProtocolTest, RoundTripAndMalformedUpdates) {
@@ -340,6 +343,53 @@ TEST(BlockProtocolTest, UnknownActionFallsBackToBreak) {
         EXPECT_EQ(decoded.action, BlockEditAction::Break);
         EXPECT_EQ(decoded.block, request.block);
     }
+}
+
+TEST(ActorProtocolTest, BatchLimitsRemovalsAndMalformedMessagesAreAtomic) {
+    flatbuffers::FlatBufferBuilder builder;
+    std::vector<NetActorState> states(kMaxActorUpsertsPerBatch + 1);
+    std::vector<const NetActorState*> pointers;
+    for (size_t i = 0; i < states.size(); ++i) {
+        states[i] = {i + 1, repeated("\xf0\x9f\x98\x80", kMaxNameCharacters), {1, 2, 3}, {4, 5, 6}, 30.0f, 15.0f, ActorType::Robot, PlayerMode::Creative, std::numeric_limits<uint64_t>::max()};
+        pointers.push_back(&states[i]);
+    }
+    EXPECT_TRUE(serializeActorUpsertBatch(pointers, builder).empty());
+    pointers.pop_back();
+    auto bytes = serializeActorUpsertBatch(pointers, builder);
+    ASSERT_FALSE(bytes.empty());
+    NetActorUpsertBatch decoded;
+    ASSERT_TRUE(deserializeActorUpsertBatch(bytes, decoded));
+    ASSERT_EQ(decoded.actors.size(), kMaxActorUpsertsPerBatch);
+    EXPECT_EQ(decoded.actors.back().name, states[kMaxActorUpsertsPerBatch - 1].name);
+    EXPECT_EQ(decoded.actors.back().version, std::numeric_limits<uint64_t>::max());
+    EXPECT_EQ(decoded.actors.back().position, glm::vec3(1, 2, 3));
+    EXPECT_EQ(decoded.actors.back().velocity, glm::vec3(4, 5, 6));
+    EXPECT_FALSE(deserializeActorUpsertBatch(std::span(bytes).first(bytes.size() / 2), decoded));
+    EXPECT_EQ(decoded.actors.size(), kMaxActorUpsertsPerBatch);
+    states.front().version = 0;
+    EXPECT_TRUE(serializeActorUpsertBatch(pointers, builder).empty());
+    builder.Clear();
+    const auto invalid = mineworld::net::CreateActorState(builder, 1);
+    const auto part = mineworld::net::CreateActorUpsertBatch(builder, builder.CreateVector(&invalid, 1));
+    mineworld::net::FinishNetMessageBuffer(builder, mineworld::net::CreateNetMessage(builder, Payload::ActorUpsertBatch, part.Union()));
+    EXPECT_FALSE(deserializeActorUpsertBatch({builder.GetBufferPointer(), builder.GetSize()}, decoded));
+    EXPECT_EQ(decoded.actors.size(), kMaxActorUpsertsPerBatch);
+    std::vector<ActorId> ids(kMaxActorRemovesPerBatch, std::numeric_limits<ActorId>::max());
+    bytes = serializeActorRemoveBatch(ids, builder);
+    NetActorRemoveBatch removed;
+    ASSERT_TRUE(deserializeActorRemoveBatch(bytes, removed));
+    EXPECT_EQ(removed.actorIds, ids);
+    EXPECT_FALSE(deserializeActorUpsertBatch(bytes, decoded));
+    ids.push_back(1);
+    EXPECT_TRUE(serializeActorRemoveBatch(ids, builder).empty());
+    builder.Clear();
+    const auto tooMany = mineworld::net::CreateActorRemoveBatch(builder, builder.CreateVector(ids));
+    mineworld::net::FinishNetMessageBuffer(builder, mineworld::net::CreateNetMessage(builder, Payload::ActorRemoveBatch, tooMany.Union()));
+    EXPECT_FALSE(deserializeActorRemoveBatch({builder.GetBufferPointer(), builder.GetSize()}, removed));
+    EXPECT_EQ(removed.actorIds.size(), kMaxActorRemovesPerBatch);
+    ids.resize(1);
+    ids[0] = 0;
+    EXPECT_TRUE(serializeActorRemoveBatch(ids, builder).empty());
 }
 
 }  // namespace

@@ -12,15 +12,8 @@ namespace {
 constexpr CommandParameter kHelpParameters[] = {
     {"command", CommandArgumentType::String, true},
 };
-constexpr CommandParameter kCreateRobotParameters[] = {
-    {"name", CommandArgumentType::String, true},
-    {"position", CommandArgumentType::Vec3, true},
-};
-constexpr CommandParameter kDestroyRobotParameters[] = {
-    {"id", CommandArgumentType::Integer, true},
-};
-constexpr CommandParameter kDestroyRobotNamedParameters[] = {
-    {"name", CommandArgumentType::String, false},
+constexpr CommandParameter kRobotParameters[] = {
+    {"n", CommandArgumentType::Integer},
 };
 constexpr CommandParameter kTimeParameters[] = {
     {"hour", CommandArgumentType::Float, true},
@@ -30,9 +23,8 @@ constexpr CommandParameter kTimeScaleParameters[] = {
 };
 constexpr CommandDefinition kDefinitions[] = {
     {"help", CommandOperation::Help, kHelpParameters, "Show available commands or help for one command."},
-    {"create_robot", CommandOperation::CreateRobot, kCreateRobotParameters, "Create a robot; omitted position uses the player position."},
-    {"destroy_robot", CommandOperation::DestroyRobot, kDestroyRobotParameters, "Destroy a robot by ID, or one robot if omitted."},
-    {"destroy_robot_named", CommandOperation::DestroyRobot, kDestroyRobotNamedParameters, "Destroy a robot with the given name."},
+    {"create_robot", CommandOperation::CreateRobot, kRobotParameters, "Create n robots at the player position, or the origin if unavailable."},
+    {"destroy_robot", CommandOperation::DestroyRobot, kRobotParameters, "Destroy up to n robots in registry traversal order."},
     {"time", CommandOperation::Time, kTimeParameters, "Show or set world hour in [0, 24); 6 is sunrise, 12 noon, 18 sunset."},
     {"timescale", CommandOperation::TimeScale, kTimeScaleParameters, "Show or set time scale in [0, 1000]; 0 pauses the world clock."},
 };

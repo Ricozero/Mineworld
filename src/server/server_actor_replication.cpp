@@ -1,69 +1,68 @@
 #include "server/server_actor_replication.h"
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include "common/profiler.h"
 
 ServerActorReplication::ServerActorReplication(ActorManager& actorManager) : actorManager_(actorManager) {}
 
-ActorId ServerActorReplication::allocateId() {
-    while (nextId_ != 0) {
-        const ActorId id = nextId_++;
-        if (actorManager_.getEntity(id) == entt::null) {
-            return id;
-        }
-    }
-    throw std::overflow_error("Actor ID space exhausted");
-}
-
-void ServerActorReplication::collectSnapshot() {
-    MW_PROFILE_SCOPE("Server.CollectActorStates");
-    const auto& registry = actorManager_.registry();
+void ServerActorReplication::collectStates() {
+    auto& registry = actorManager_.registry();
     const auto view = registry.view<ActorComponent, TransformComponent>();
-    size_t count = 0;
-    for (const auto entity : view) {
-        if (count == snapshotStates_.size()) {
-            snapshotStates_.emplace_back();
-        }
-        auto& state = snapshotStates_[count++];
+    size_t changedCount = 0;
+    for (auto entity : view) {
+        auto& actor = view.get<ActorComponent>(entity);
         const auto& transform = view.get<TransformComponent>(entity);
-        state.id = view.get<ActorComponent>(entity).id;
-        if (const auto* name = registry.try_get<NameComponent>(entity)) {
-            state.name = name->name;
-        } else {
-            state.name.clear();
-        }
-        state.position = transform.position;
-        state.yaw = transform.rotation.y;
-        state.pitch = transform.rotation.x;
+        const auto* name = registry.try_get<NameComponent>(entity);
+        const std::string_view actorName = name ? name->name : std::string_view{};
         const auto* physics = registry.try_get<PhysicsComponent>(entity);
-        state.velocity = physics ? physics->velocity : glm::vec3(0.0f);
+        const glm::vec3 velocity = physics ? physics->velocity : glm::vec3(0.0f);
         const auto* player = registry.try_get<PlayerComponent>(entity);
         const auto* robot = registry.try_get<RobotComponent>(entity);
-        state.actorType = ActorType::Actor;
-        if (player) {
-            state.actorType = ActorType::Player;
-        } else if (robot) {
-            state.actorType = ActorType::Robot;
+        ActorType type = ActorType::Actor;
+        if (player) type = ActorType::Player;
+        else if (robot) type = ActorType::Robot;
+        const PlayerMode mode = player ? player->mode : PlayerMode::Survival;
+        auto [it, inserted] = states_.try_emplace(actor.id);
+        auto& state = it->second;
+        if (inserted || state.name != actorName || state.position != transform.position || state.velocity != velocity ||
+            state.yaw != transform.rotation.y || state.pitch != transform.rotation.x || state.actorType != type || state.playerMode != mode) {
+            if (!inserted) actor.version = std::max(actor.version, state.version);
+            if (actor.version == std::numeric_limits<uint64_t>::max()) throw std::overflow_error("Actor version exhausted");
+            ++actor.version;
+            state = {actor.id, std::string(actorName), transform.position, velocity,
+                     transform.rotation.y, transform.rotation.x, type, mode, actor.version};
+            ++changedCount;
         }
-        state.playerMode = player ? player->mode : PlayerMode::Survival;
     }
-    snapshotStates_.resize(count);
-    MW_PROFILE_GAUGE("Server.SnapshotActors", static_cast<double>(count));
+    std::erase_if(states_, [&](const auto& entry) {
+        const auto entity = actorManager_.getEntity(entry.first);
+        return entity == entt::null || !registry.all_of<ActorComponent, TransformComponent>(entity);
+    });
+    MW_PROFILE_GAUGE("Server.ReplicatedActors", static_cast<double>(states_.size()));
+    MW_PROFILE_COUNTER("Server.ActorStateChanges", static_cast<int64_t>(changedCount));
 }
 
-void ServerActorReplication::selectSnapshot(glm::vec3 center, float radius, std::vector<const NetActorState*>& selected) const {
-    selected.clear();
-    if (!std::isfinite(radius) || radius < 0.0f) {
-        return;
-    }
+void ServerActorReplication::buildUpdates(glm::vec3 center, float radius, const VisibleActors& visibleActors, std::vector<const NetActorState*>& upserts, std::vector<ActorId>& removes) const {
+    upserts.clear();
+    removes.clear();
+    const bool validRadius = std::isfinite(radius) && radius >= 0.0f;
     const double radiusSq = static_cast<double>(radius) * radius;
     const glm::dvec3 origin(center);
-    for (const auto& state : snapshotStates_) {
+    const auto isVisible = [&](const NetActorState& state) {
         const glm::dvec3 offset = glm::dvec3(state.position) - origin;
-        if (glm::dot(offset, offset) <= radiusSq) {
-            selected.push_back(&state);
-        }
+        return validRadius && glm::dot(offset, offset) <= radiusSq;
+    };
+    for (const auto& [id, state] : states_) {
+        if (!isVisible(state)) continue;
+        const auto known = visibleActors.find(id);
+        if (known == visibleActors.end() || known->second != state.version) upserts.push_back(&state);
+    }
+    for (const auto& [id, version] : visibleActors) {
+        const auto state = states_.find(id);
+        if (state == states_.end() || !isVisible(state->second)) removes.push_back(id);
     }
 }

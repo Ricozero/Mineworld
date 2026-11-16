@@ -2,7 +2,6 @@
 
 #include "actor/actor_manager.h"
 #include "common/text.h"
-#include "server/server_actor_replication.h"
 #include "test_support.h"
 
 namespace {
@@ -13,12 +12,11 @@ constexpr entt::entity kNullEntity = entt::null;
 
 TEST(ActorManagerTest, IdentityOptionalNamesAndDestruction) {
     ActorManager actorManager;
-    ServerActorReplication actorReplication(actorManager);
     EXPECT_EQ(actorManager.createActor(0, {}), kNullEntity);
-    const auto firstId = actorReplication.allocateId();
+    const auto firstId = actorManager.allocateId();
     const auto first = actorManager.createRobot(firstId, "", {});
-    const auto second = actorManager.createRobot(actorReplication.allocateId(), "same", {});
-    const auto third = actorManager.createRobot(actorReplication.allocateId(), "same", {});
+    const auto second = actorManager.createRobot(actorManager.allocateId(), "same", {});
+    const auto third = actorManager.createRobot(actorManager.allocateId(), "same", {});
     ASSERT_NE(first, kNullEntity);
     EXPECT_NE(second, third);
     EXPECT_FALSE(actorManager.registry().all_of<NameComponent>(first));
@@ -35,7 +33,7 @@ TEST(ActorManagerTest, IdentityOptionalNamesAndDestruction) {
     const auto secondId = actorManager.registry().get<ActorComponent>(second).id;
     EXPECT_TRUE(actorManager.destroyActor(secondId));
     EXPECT_EQ(actorManager.getEntity(secondId), kNullEntity);
-    EXPECT_GT(actorReplication.allocateId(), secondId);
+    EXPECT_GT(actorManager.allocateId(), secondId);
 }
 
 TEST(ActorManagerTest, InvalidNamesPreserveExistingNamesAndDoNotCreateActors) {

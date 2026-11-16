@@ -1,5 +1,7 @@
 #include "actor/actor_manager.h"
 
+#include <stdexcept>
+
 #include "common/color_space.h"
 #include "common/text.h"
 
@@ -31,6 +33,14 @@ void applyPlayerMode(entt::registry& registry, entt::entity entity, PlayerMode m
 }
 
 }  // namespace
+
+ActorId ActorManager::allocateId() {
+    while (nextId_ != 0) {
+        const ActorId id = nextId_++;
+        if (getEntity(id) == entt::null) return id;
+    }
+    throw std::overflow_error("Actor ID space exhausted");
+}
 
 entt::entity ActorManager::createActor(ActorId id, glm::vec3 position) {
     if (id == 0 || idToEntity_.contains(id)) {

@@ -43,7 +43,7 @@ private:
     };
 
     struct Session {
-        static constexpr size_t kInitialActorSnapshotBufferBytes = 8192;
+        static constexpr size_t kInitialActorUpdateBufferBytes = 8192;
         static constexpr glm::ivec3 kInvalidChunkPos{std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), std::numeric_limits<int>::max()};
 
         uint32_t sessionId = 0;
@@ -53,20 +53,21 @@ private:
         uint64_t lastCommandRequestId = 0;
 
         entt::entity actorEntity = entt::null;
-        float actorSnapshotTimer = 0.0f;
-        flatbuffers::FlatBufferBuilder actorSnapshotBuilder{kInitialActorSnapshotBufferBytes};
+        float actorUpdateTimer = 0.0f;
+        ServerActorReplication::VisibleActors visibleActors;
+        flatbuffers::FlatBufferBuilder actorUpdateBuilder{kInitialActorUpdateBufferBytes};
 
         glm::ivec3 lastChunkPos = kInvalidChunkPos;
         std::vector<glm::ivec3> cachedVisibleChunks;
         std::vector<glm::ivec3> cachedRetentionChunks;
         std::vector<glm::ivec3> coreChunks;
         std::unordered_map<glm::ivec3, ChunkOperation> pendingChunkUpdates;
-        flatbuffers::FlatBufferBuilder chunkUpdateBuilder{kMaxChunkBatchBytes};
         std::deque<NetBlockUpdate> pendingBlockUpdates;
+        flatbuffers::FlatBufferBuilder chunkUpdateBuilder{kMaxChunkBatchBytes};
     };
 
     Session& getOrCreateSession(uint32_t sessionId);
-    void sendActorSnapshot(Session& session, float deltaTime);
+    void sendActorUpdates(Session& session, float deltaTime);
     void sendChunkUpdates(Session& session);
     void sendBlockUpdates(Session& session);
     void updateChunks();

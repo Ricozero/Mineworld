@@ -18,6 +18,7 @@ using ActorId = uint64_t;
 
 struct ActorComponent {
     ActorId id = 0;
+    uint64_t version = 0;
 };
 
 struct NameComponent {

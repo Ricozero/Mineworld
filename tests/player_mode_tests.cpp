@@ -165,7 +165,7 @@ TEST(PlayerModeTest, CreativeCanEditBlocksAndItsBodyStillPreventsPlacement) {
     EXPECT_FALSE(blockEditTarget(chunkMap, actorManager.registry(), entity, BlockEditAction::Break));
 }
 
-TEST(PlayerModeProtocolTest, EveryModeRoundTripsInHelloInputAndSnapshot) {
+TEST(PlayerModeProtocolTest, EveryModeRoundTripsInHelloInputAndActorUpsert) {
     EXPECT_EQ(static_cast<uint8_t>(PlayerMode::Survival), 0);
     EXPECT_EQ(static_cast<uint8_t>(PlayerMode::Creative), 1);
     EXPECT_EQ(static_cast<uint8_t>(PlayerMode::Spectator), 2);
@@ -187,8 +187,8 @@ TEST(PlayerModeProtocolTest, EveryModeRoundTripsInHelloInputAndSnapshot) {
         actor.actorType = ActorType::Player;
         actor.playerMode = mode;
         const NetActorState* actors[] = {&actor};
-        NetActorSnapshot decodedSnapshot;
-        ASSERT_TRUE(deserializeActorSnapshot(serializeActorSnapshot(actors, builder), decodedSnapshot));
+        NetActorUpsertBatch decodedSnapshot;
+        ASSERT_TRUE(deserializeActorUpsertBatch(serializeActorUpsertBatch(actors, builder), decodedSnapshot));
         ASSERT_EQ(decodedSnapshot.actors.size(), 1u);
         EXPECT_EQ(decodedSnapshot.actors[0].playerMode, mode);
     }

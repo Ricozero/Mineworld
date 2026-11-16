@@ -201,57 +201,80 @@ bool deserializeClientInput(std::span<const uint8_t> bytes, NetClientInput& outI
     return true;
 }
 
-std::vector<uint8_t> serializeActorSnapshot(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
+std::vector<uint8_t> serializeActorUpsertBatch(std::span<const NetActorState* const> actors, flatbuffers::FlatBufferBuilder& builder) {
     builder.Clear();
+    if (actors.empty() || actors.size() > kMaxActorUpsertsPerBatch) return {};
     std::vector<flatbuffers::Offset<mineworld::net::ActorState>> entries;
     entries.reserve(actors.size());
     for (const auto* state : actors) {
-        if (!state || state->id == 0 || !isValidName(state->name)) {
-            return {};
-        }
+        if (!state || state->id == 0 || state->version == 0 || !isValidName(state->name)) return {};
         const auto& actor = *state;
         const auto name = actor.name.empty() ? flatbuffers::Offset<flatbuffers::String>{} : builder.CreateString(actor.name);
         const auto position = toFbVec3(actor.position);
         const auto velocity = toFbVec3(actor.velocity);
         entries.push_back(mineworld::net::CreateActorState(
-            builder, actor.id, name, &position, &velocity, actor.yaw, actor.pitch,
-            toWireEnum(actor.actorType), toWireEnum(actor.playerMode)));
+            builder,
+            actor.id,
+            name,
+            &position,
+            &velocity,
+            actor.yaw,
+            actor.pitch,
+            toWireEnum(actor.actorType),
+            toWireEnum(actor.playerMode),
+            actor.version));
     }
-    return finishMessage(builder, mineworld::net::CreateActorSnapshot(builder, builder.CreateVector(entries)));
+    return finishMessage(builder, mineworld::net::CreateActorUpsertBatch(builder, builder.CreateVector(entries)));
 }
 
-bool deserializeActorSnapshot(std::span<const uint8_t> bytes, NetActorSnapshot& outSnapshot) {
-    const mineworld::net::NetMessage* message = tryGetMessage(bytes);
-    if (!message || message->payload_type() != mineworld::net::NetMessagePayload::ActorSnapshot) {
-        return false;
+bool deserializeActorUpsertBatch(std::span<const uint8_t> bytes, NetActorUpsertBatch& outBatch) {
+    const auto* message = tryGetMessage(bytes);
+    const auto* batch = message ? message->payload_as_ActorUpsertBatch() : nullptr;
+    const auto* actors = batch ? batch->actors() : nullptr;
+    if (!actors || actors->size() == 0 || actors->size() > kMaxActorUpsertsPerBatch) return false;
+    NetActorUpsertBatch result;
+    result.actors.reserve(actors->size());
+    for (const auto* actor : *actors) {
+        if (!actor || actor->id() == 0 || actor->version() == 0) return false;
+        const auto name = actor->name() ? actor->name()->string_view() : std::string_view{};
+        if (!isValidName(name)) return false;
+        result.actors.push_back({
+            actor->id(),
+            std::string(name),
+            fromFbVec3(actor->position()),
+            fromFbVec3(actor->velocity()),
+            actor->yaw(),
+            actor->pitch(),
+            fromWireEnum(actor->actor_type(), ActorType::Actor),
+            fromWireEnum(actor->player_mode(), PlayerMode::Survival),
+            actor->version(),
+        });
     }
-    const mineworld::net::ActorSnapshot* snapshot = message->payload_as_ActorSnapshot();
-    if (!snapshot) {
-        return false;
-    }
+    outBatch = std::move(result);
+    return true;
+}
 
-    NetActorSnapshot result;
-    if (const auto* actors = snapshot->actors()) {
-        result.actors.reserve(actors->size());
-        for (const mineworld::net::ActorState* actor : *actors) {
-            if (!actor || actor->id() == 0) {
-                continue;
-            }
-            const auto name = actor->name() ? actor->name()->string_view() : std::string_view{};
-            if (!isValidName(name)) return false;
-            result.actors.push_back(NetActorState{
-                actor->id(),
-                std::string(name),
-                fromFbVec3(actor->position()),
-                fromFbVec3(actor->velocity()),
-                actor->yaw(),
-                actor->pitch(),
-                fromWireEnum(actor->actor_type(), ActorType::Actor),
-                fromWireEnum(actor->player_mode(), PlayerMode::Survival),
-            });
-        }
+std::vector<uint8_t> serializeActorRemoveBatch(std::span<const ActorId> actorIds, flatbuffers::FlatBufferBuilder& builder) {
+    builder.Clear();
+    if (actorIds.empty() || actorIds.size() > kMaxActorRemovesPerBatch) return {};
+    for (const auto id : actorIds) {
+        if (id == 0) return {};
     }
-    outSnapshot = std::move(result);
+    return finishMessage(builder, mineworld::net::CreateActorRemoveBatch(builder, builder.CreateVector(actorIds.data(), actorIds.size())));
+}
+
+bool deserializeActorRemoveBatch(std::span<const uint8_t> bytes, NetActorRemoveBatch& outBatch) {
+    const auto* message = tryGetMessage(bytes);
+    const auto* batch = message ? message->payload_as_ActorRemoveBatch() : nullptr;
+    const auto* ids = batch ? batch->actor_ids() : nullptr;
+    if (!ids || ids->size() == 0 || ids->size() > kMaxActorRemovesPerBatch) return false;
+    NetActorRemoveBatch result;
+    result.actorIds.reserve(ids->size());
+    for (const auto id : *ids) {
+        if (id == 0) return false;
+        result.actorIds.push_back(id);
+    }
+    outBatch = std::move(result);
     return true;
 }
 

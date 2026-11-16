@@ -1,5 +1,6 @@
 #pragma once
 
+#include <unordered_map>
 #include <vector>
 
 #include "actor/actor_manager.h"
@@ -7,18 +8,16 @@
 
 class ServerActorReplication {
 public:
-    explicit ServerActorReplication(ActorManager& actorManager);
+    using VisibleActors = std::unordered_map<ActorId, uint64_t>;
 
+    explicit ServerActorReplication(ActorManager& actorManager);
     ServerActorReplication(const ServerActorReplication&) = delete;
     ServerActorReplication& operator=(const ServerActorReplication&) = delete;
 
-    ActorId allocateId();
-
-    void collectSnapshot();
-    void selectSnapshot(glm::vec3 center, float radius, std::vector<const NetActorState*>& selected) const;
+    void collectStates();
+    void buildUpdates(glm::vec3 center, float radius, const VisibleActors& visibleActors, std::vector<const NetActorState*>& upserts, std::vector<ActorId>& removes) const;
 
 private:
     ActorManager& actorManager_;
-    ActorId nextId_ = 1;
-    std::vector<NetActorState> snapshotStates_;
+    std::unordered_map<ActorId, NetActorState> states_;
 };

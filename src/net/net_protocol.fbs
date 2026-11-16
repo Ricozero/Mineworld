@@ -67,10 +67,15 @@ table ActorState {
   pitch:float;
   actor_type:ubyte;
   player_mode:ubyte;
+  version:ulong;
 }
 
-table ActorSnapshot {
+table ActorUpsertBatch {
   actors:[ActorState];
+}
+
+table ActorRemoveBatch {
+  actor_ids:[ulong];
 }
 
 table ChunkUpsert {
@@ -164,7 +169,8 @@ union NetMessagePayload {
   ServerHello,
   WorldTimeSync,
   ClientInput,
-  ActorSnapshot,
+  ActorUpsertBatch,
+  ActorRemoveBatch,
   ChunkUpsertBatch,
   ChunkUnloadBatch,
   BlockEdit,

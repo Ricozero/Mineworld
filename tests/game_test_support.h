@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <deque>
+#include <functional>
 #include <unordered_set>
 #include <utility>
 
@@ -55,7 +56,7 @@ public:
         events.push_back(NetEvent{NetEventType::Packet, id, std::move(bytes)});
     }
     bool send(uint32_t id, std::span<const uint8_t> bytes) override {
-        if (!sessions.contains(id) || getPacketType(bytes) == rejectedType) {
+        if (!sessions.contains(id) || getPacketType(bytes) == rejectedType || (rejectSend && rejectSend(id, getPacketType(bytes)))) {
             lastRejected.assign(bytes.begin(), bytes.end());
             return false;
         }
@@ -77,6 +78,7 @@ public:
     }
     bool hasSession(uint32_t id) const override { return sessions.contains(id); }
 
+    std::function<bool(uint32_t, Payload)> rejectSend;
     Payload rejectedType = Payload::NONE;
     std::vector<uint8_t> lastRejected;
     std::vector<NetEvent> sent;
@@ -99,13 +101,30 @@ inline void loadSpawnChunks(GameServer& server) {
     ASSERT_TRUE(server.isSpawnReady()) << "spawn column did not finish loading";
 }
 
-inline testing::AssertionResult latestActorSnapshot(const FakeServer& wire, uint32_t sessionId, NetActorSnapshot& snapshot) {
-    for (auto it = wire.sent.rbegin(); it != wire.sent.rend(); ++it) {
-        if (it->sessionId == sessionId && deserializeActorSnapshot(it->payload, snapshot)) {
-            return testing::AssertionSuccess();
+inline testing::AssertionResult latestActorUpserts(const FakeServer& wire, uint32_t sessionId, NetActorUpsertBatch& batch) {
+    batch.actors.clear();
+    bool found = false;
+    for (const auto& event : wire.sent) {
+        NetActorUpsertBatch part;
+        if (event.sessionId == sessionId && deserializeActorUpsertBatch(event.payload, part)) {
+            batch.actors.insert(batch.actors.end(), part.actors.begin(), part.actors.end());
+            found = true;
         }
     }
-    return testing::AssertionFailure() << "No actor snapshot received for session " << sessionId;
+    return found ? testing::AssertionSuccess() : testing::AssertionFailure() << "No actor upsert received for session " << sessionId;
+}
+
+inline testing::AssertionResult latestActorRemoves(const FakeServer& wire, uint32_t sessionId, NetActorRemoveBatch& batch) {
+    batch.actorIds.clear();
+    bool found = false;
+    for (const auto& event : wire.sent) {
+        NetActorRemoveBatch part;
+        if (event.sessionId == sessionId && deserializeActorRemoveBatch(event.payload, part)) {
+            batch.actorIds.insert(batch.actorIds.end(), part.actorIds.begin(), part.actorIds.end());
+            found = true;
+        }
+    }
+    return found ? testing::AssertionSuccess() : testing::AssertionFailure() << "No actor removal received for session " << sessionId;
 }
 
 }  // namespace test_support
